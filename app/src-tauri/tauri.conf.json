@@ -17,6 +17,9 @@
   "bundle": {
     "active": true,
     "targets": [],
+    "icon": [
+      "icons/icon.png"
+    ],
     "android": {
       "minSdkVersion": 24
     }
