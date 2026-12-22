@@ -1,5 +1,6 @@
 #pragma once
 
+#include "eval.hpp"
 #include "movegen.hpp"
 #include "position.hpp"
 #include "types.hpp"
@@ -14,28 +15,8 @@
 
 namespace magician {
 
-inline constexpr std::array<Score, kPieceTypeCount> kPieceValue = {
-    100, // Pawn
-    320, // Knight
-    330, // Bishop
-    500, // Rook
-    900, // Queen
-    0    // King
-};
-
+inline constexpr int kMaxExtensionsPerPath = 4;
 inline constexpr std::int64_t kMaxMovetimeMs = 24LL * 60 * 60 * 1000; // 24h overflow guard
-
-inline Score evaluate_material(const Position& pos) noexcept {
-    const Color us = pos.side_to_move();
-    const Color them = ~us;
-    Score score = 0;
-    for (int pt = 0; pt < kPieceTypeCount - 1; ++pt) {
-        const auto type = static_cast<PieceType>(pt);
-        const int diff = popcount(pos.pieces(us, type)) - popcount(pos.pieces(them, type));
-        score += static_cast<Score>(diff) * kPieceValue[pt];
-    }
-    return score;
-}
 
 struct SearchLimits {
     int max_depth = 6;
@@ -69,16 +50,16 @@ struct ScoredMove {
 inline int mvv_lva_score(const Position& pos, Move m) noexcept {
     int score = 0;
     if (m.is_promotion()) {
-        score += 1000 + kPieceValue[static_cast<int>(m.promotion_type())];
+        score += 1000 + kMaterialValue[static_cast<int>(m.promotion_type())].mg;
     }
     if (m.is_en_passant()) {
-        score += 1000 + kPieceValue[0] * 10 - kPieceValue[0];
+        score += 1000 + kMaterialValue[0].mg * 10 - kMaterialValue[0].mg;
     } else if (m.is_capture()) {
         const Piece victim = pos.piece_on(m.to());
         const Piece attacker = pos.piece_on(m.from());
         if (victim != Piece::None && attacker != Piece::None) {
-            score += 1000 + kPieceValue[static_cast<int>(piece_type(victim))] * 10
-                          - kPieceValue[static_cast<int>(piece_type(attacker))];
+            score += 1000 + kMaterialValue[static_cast<int>(piece_type(victim))].mg * 10
+                          - kMaterialValue[static_cast<int>(piece_type(attacker))].mg;
         }
     }
     return score;
@@ -156,7 +137,7 @@ public:
         Move prev_best{};
 
         for (int depth = 1; depth <= target_depth; ++depth) {
-            const Score score = negamax(pos, depth, 0, -kScoreInf, kScoreInf, prev_best);
+            const Score score = negamax(pos, depth, 0, -kScoreInf, kScoreInf, 0, prev_best);
             if (stopped_) {
                 break;
             }
@@ -239,12 +220,12 @@ private:
         }
 
         if (ply >= kMaxPly - 1) {
-            return evaluate_material(pos);
+            return evaluate(pos);
         }
 
         const bool in_chk = pos.in_check(pos.side_to_move());
         if (!in_chk) {
-            const Score stand_pat = evaluate_material(pos);
+            const Score stand_pat = evaluate(pos);
             if (stand_pat >= beta) {
                 return beta;
             }
@@ -259,7 +240,7 @@ private:
             return in_chk ? mated_in(ply) : kScoreZero;
         }
 
-        std::array<detail::ScoredMove, MoveList::kMaxMoves> tactical{};
+        std::array<detail::ScoredMove, MoveList::kMaxMoves> tactical;
         std::size_t tactical_count = 0;
         StateInfo st{};
 
@@ -298,7 +279,8 @@ private:
         return alpha;
     }
 
-    Score negamax(Position& pos, int depth, int ply, Score alpha, Score beta, Move hint = Move{}) noexcept {
+    Score negamax(Position& pos, int depth, int ply, Score alpha, Score beta,
+                  int ext_count, Move hint = Move{}) noexcept {
         pv_length_[static_cast<std::size_t>(ply)] = 0;
 
         if (ply > 0 && poll_stop()) {
@@ -306,10 +288,11 @@ private:
         }
 
         if (ply >= kMaxPly - 1) {
-            return evaluate_material(pos);
+            return evaluate(pos);
         }
 
-        const bool in_chk = pos.in_check(pos.side_to_move());
+        const Color us = pos.side_to_move();
+        const bool in_chk = pos.in_check(us);
         if (depth <= 0 && !in_chk) {
             return qsearch(pos, ply, 0, alpha, beta);
         }
@@ -321,7 +304,7 @@ private:
             return in_chk ? mated_in(ply) : kScoreZero;
         }
 
-        std::array<detail::ScoredMove, MoveList::kMaxMoves> ordered{};
+        std::array<detail::ScoredMove, MoveList::kMaxMoves> ordered;
         const std::size_t count = list.size();
         for (std::size_t i = 0; i < count; ++i) {
             const Move m = list[i];
@@ -329,14 +312,27 @@ private:
             ordered[i] = detail::ScoredMove{m, s};
         }
 
-        const int next_depth = (depth <= 0) ? 0 : (depth - 1);
+        const Bitboard enemy_king_ring = detail::king_zone_bb(pos.king_square(~us));
+        const int base_next_depth = (depth <= 0) ? 0 : (depth - 1);
         StateInfo st{};
         Score best_score = -kScoreInf;
 
         for (std::size_t i = 0; i < count; ++i) {
             const Move m = detail::pick_next(ordered, count, i);
             pos.make_move(m, st);
-            const Score score = -negamax(pos, next_depth, ply + 1, -beta, -alpha);
+
+            // Strictly bounded +1 ply selective extension for forcing King-hunt moves.
+            int ext = 0;
+            if (depth <= 3 && ext_count < kMaxExtensionsPerPath) {
+                const bool gives_check = pos.in_check(pos.side_to_move());
+                const bool king_zone_capture = m.is_capture() && (square_bb(m.to()) & enemy_king_ring);
+                if (gives_check || king_zone_capture) {
+                    ext = 1;
+                }
+            }
+
+            const Score score = -negamax(
+                pos, base_next_depth + ext, ply + 1, -beta, -alpha, ext_count + ext);
             pos.unmake_move(m, st);
 
             if (stopped_) {
