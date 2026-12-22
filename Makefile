@@ -6,6 +6,8 @@ TEST_BIN    := perft_suite
 SEARCH_BIN  := search_test
 EVAL_BIN    := eval_test
 TT_BIN      := tt_test
+BENCH_BIN   := bench_suite
+TACTICS_BIN := tactics_test
 SRCS        := main.cpp
 HEADERS     := src/types.hpp
 V11_HDRS    := src/bitboard.hpp src/position.hpp src/movegen.hpp src/perft.hpp
@@ -13,7 +15,7 @@ V12_HDRS    := src/search.hpp
 V13_HDRS    := src/eval.hpp
 V14_HDRS    := src/tt.hpp
 
-.PHONY: all perft test test-search test-eval test-tt clean
+.PHONY: all perft test test-search test-eval test-tt bench test-tactics clean
 
 all: $(TARGET)
 
@@ -46,5 +48,17 @@ $(TT_BIN): tests/tt_suite.cpp $(HEADERS) $(V11_HDRS) $(V12_HDRS) $(V13_HDRS) $(V
 test-tt: $(TT_BIN)
 	./$(TT_BIN)
 
+$(BENCH_BIN): tests/bench_suite.cpp $(HEADERS) $(V11_HDRS) $(V12_HDRS) $(V13_HDRS) $(V14_HDRS)
+	$(CXX) $(CXXFLAGS) tests/bench_suite.cpp -o $(BENCH_BIN)
+
+bench: $(BENCH_BIN)
+	./$(BENCH_BIN)
+
+$(TACTICS_BIN): tests/tactics_suite.cpp $(HEADERS) $(V11_HDRS) $(V12_HDRS) $(V13_HDRS) $(V14_HDRS)
+	$(CXX) $(CXXFLAGS) tests/tactics_suite.cpp -o $(TACTICS_BIN)
+
+test-tactics: $(TACTICS_BIN)
+	./$(TACTICS_BIN)
+
 clean:
-	rm -f $(TARGET) $(TEST_BIN) $(SEARCH_BIN) $(EVAL_BIN) $(TT_BIN) *.o *.d
+	rm -f $(TARGET) $(TEST_BIN) $(SEARCH_BIN) $(EVAL_BIN) $(TT_BIN) $(BENCH_BIN) $(TACTICS_BIN) *.o *.d

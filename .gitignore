@@ -15,6 +15,8 @@ perft_suite
 search_test
 eval_test
 tt_test
+bench_suite
+tactics_test
 *.out
 *.exe
 

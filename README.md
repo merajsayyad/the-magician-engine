@@ -2,16 +2,16 @@
 
 A pure **C++20 bitboard chess engine** built from scratch with **zero ML/NNUE merging** and zero external dependencies. The Magician is designed for low-end CPU execution, sacrificial **"Alien Chess"** tactics, King-hunt initiative, and shortest-mate search.
 
-> **Status:** `v1.0.0-skeleton` — repository foundation, governance docs, architecture spec, and compilable UCI handshake skeleton. **v1.0 is not the end of the project**; full legal move generation, search, and tactical evaluation follow in upcoming milestones (see [`docs/ROADMAP.md`](docs/ROADMAP.md)).
+> **Status:** `v1.5.0` — Complete classical UCI chess engine featuring bitboard movegen (`perft`-verified), iterative deepening alpha-beta negamax with quiescence search and shortest-mate distance scoring, tapered "Alien Chess" evaluation with King-hunt extensions, Zobrist-keyed Transposition Table (`1–32 MB`, default `16 MB`), killer/history move ordering, UCI clock management, tactical puzzle suite, and deterministic benchmark harness.
 
 ## Design Goals
 
-- **Pure C++20 Bitboards:** No NNUE weights, no ML model merging, no third-party libraries.
-- **Low-End CPU & RAM Friendly:** Single-threaded baseline with a clamped low-memory transposition table (`Hash` default `16 MB`, capped at `32 MB` for the v1.0 skeleton).
-- **Alien Chess Philosophy:** Prioritizes piece activity, initiative, sacrificial compensation, and King-hunt pressure over passive static material.
-- **Shortest-Mate Scoring:** Uses distance-to-mate scoring (`kScoreMate - ply` / `-kScoreMate + ply`) to prefer the fastest forced mates.
+- **Pure C++20 Bitboards:** 100% original code from scratch. No NNUE weights, no ML model merging, no third-party libraries.
+- **Low-End CPU & RAM Friendly:** Single-threaded baseline, zero heap allocation in search hot paths, compact 16-byte `TTEntry`, clamped low-memory `Hash` (`1–32 MB`, default `16 MB`).
+- **Alien Chess Evaluation:** Tapered MG/EG PSTs, king-zone attack weighting, pawn-shield damage, safe/active mobility, open/semi-open rook files, tempo, and bounded initiative compensation.
+- **Shortest-Mate Scoring:** Uses distance-to-mate scoring (`kScoreMate - ply` / `-kScoreMate + ply`) normalized cleanly across TT round-trips to prefer the fastest forced mates.
 
-See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full design specification.
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/ROADMAP.md`](docs/ROADMAP.md) for full details.
 
 ## Repository Structure
 
@@ -28,8 +28,22 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full design specifica
 │   ├── ARCHITECTURE.md
 │   └── ROADMAP.md
 ├── main.cpp
-└── src/
-    └── types.hpp
+├── src/
+│   ├── bitboard.hpp
+│   ├── eval.hpp
+│   ├── movegen.hpp
+│   ├── perft.hpp
+│   ├── position.hpp
+│   ├── search.hpp
+│   ├── tt.hpp
+│   └── types.hpp
+└── tests/
+    ├── bench_suite.cpp
+    ├── eval_suite.cpp
+    ├── perft_suite.cpp
+    ├── search_suite.cpp
+    ├── tactics_suite.cpp
+    └── tt_suite.cpp
 ```
 
 ## Build Instructions
@@ -43,13 +57,14 @@ make
 Or compile directly:
 
 ```bash
-g++ -O3 -march=native -std=c++20 -Wall -Wextra -Wpedantic main.cpp -o magician
+g++ -O3 -march=native -std=c++20 -Wall -Wextra -Wpedantic -pthread main.cpp -o magician
 ```
 
-For portable binaries across older CPUs, override `ARCH`:
+For portable builds across CPUs, override `ARCH`:
 
 ```bash
-make ARCH="-march=x86-64"
+make ARCH="-march=x86-64"   # x86-64 portable
+make ARCH=""                # host-generic fallback (e.g., ARM64/portable)
 ```
 
 To remove build artifacts:
@@ -58,61 +73,35 @@ To remove build artifacts:
 make clean
 ```
 
-## Quick UCI Handshake Test
+## Test & Benchmark Suites
 
 ```bash
-printf "uci\nisready\nsetoption name Hash value 16\nisready\nquit\n" | ./magician
+make test           # v1.1 Perft benchmarks (Startpos, Kiwipete, Pos 3-6) & 17 invalid FEN checks
+make test-search    # v1.2 M1/M2, shortest-mate, stalemate, qsearch, pre-stop
+make test-eval      # v1.3 Symmetry, phase, pawn-shield, king-hunt, rook files, mobility, clamp
+make test-tt        # v1.4 Zobrist, TT bounds/resize/clamp, mate-score normalization
+make test-tactics   # v1.5 Tactical & shortest-mate puzzle suite
+make bench          # v1.5 Deterministic multi-position NPS benchmark
 ```
 
-Expected output:
-
-```text
-id name The Magician 1.0.0-skeleton
-id author The Magician Contributors
-option name Hash type spin default 16 min 1 max 32
-uciok
-readyok
-readyok
-```
-
-## Supported UCI Commands (`v1.0.0-skeleton`)
+## Supported UCI Commands
 
 | Command | Behavior |
 | --- | --- |
-| `uci` | Prints engine identification, `Hash` option range, and `uciok`. |
+| `uci` | Prints `id name The Magician 1.5.0`, `id author`, `Hash` option (`1–32 MB`), and `uciok`. |
 | `isready` | Replies `readyok`. |
-| `setoption name Hash value <MB>` | Strictly parses `<MB>` and clamps it to `[1, 32]` (default `16`). Invalid or out-of-range values never crash or allocate unbounded memory. |
+| `setoption name Hash value <MB>` | Strictly parses `<MB>`, clamps to `[1, 32]` (default `16`), and resizes TT safely. |
+| `position startpos\|fen <...> [moves ...]` | Loads position and applies legal UCI moves atomically. |
+| `go depth <N>` / `go movetime <ms>` | Runs async alpha-beta search and emits `info` + `bestmove <uci>`. |
+| `go wtime <ms> btime <ms> [winc <ms> binc <ms>] [movestogo <n>]` | Allocates safe per-move clock budget and searches. |
+| `stop` | Cooperatively aborts the active search and joins cleanly. |
 | `quit` | Exits cleanly with status `0`. |
 
 EOF on `stdin` also exits cleanly with status `0`.
 
-## Local Git Init & Public GitHub Push
+## Contributing & Security
 
-Use GitHub CLI (`gh auth login`) or SSH—**never** pass Personal Access Tokens (PATs) in CLI arguments, remote URLs, or documentation.
-
-### Option A: GitHub CLI (Recommended)
-
-```bash
-gh auth login
-git init -b main
-git add .
-git commit -m "chore: initialize The Magician Engine v1.0 skeleton"
-gh repo create the-magician-engine --public --source=. --remote=origin --push
-```
-
-### Option B: SSH
-
-```bash
-git init -b main
-git add .
-git commit -m "chore: initialize The Magician Engine v1.0 skeleton"
-git remote add origin git@github.com:<your-username>/the-magician-engine.git
-git push -u origin main
-```
-
-## Contributing
-
-Please read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) before opening issues or pull requests. For security issues, see [`SECURITY.md`](SECURITY.md).
+Please read [`CONTRIBUTING.md`](CONTRIBUTING.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), and [`SECURITY.md`](SECURITY.md). Use `gh auth login` or SSH for GitHub authentication—**never** commit or pass Personal Access Tokens (PATs) in CLI args, URLs, or docs.
 
 ## License
 

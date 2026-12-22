@@ -10,7 +10,7 @@ using Score = std::int32_t;
 
 inline constexpr std::string_view kEngineName = "The Magician";
 inline constexpr std::string_view kEngineAuthor = "The Magician Contributors";
-inline constexpr std::string_view kEngineVersion = "1.0.0-skeleton";
+inline constexpr std::string_view kEngineVersion = "1.5.0";
 
 inline constexpr int kColorCount = 2;
 inline constexpr int kPieceTypeCount = 6;
