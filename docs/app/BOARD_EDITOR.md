@@ -1,12 +1,12 @@
-# Board Editor Specification — The Magician Chess
+# Board Editor Specification — The Magician Chess (Android APK)
 
-## 1. Controls & Palette
-- **Piece Palette:** 6 White (`K Q R B N P`), 6 Black (`k q r b n p`), **Erase** tool, and **Move/Hand** tool (all `>= 44×44px`).
-- **Interaction:** Tap-to-place, drag-and-drop onto board, drag off-board to delete, right-click (desktop) to clear square.
+## 1. Touch-First Controls & Palette
+- **Piece Palette:** 6 White (`K Q R B N P`), 6 Black (`k q r b n p`), **Erase** tool, and **Move/Hand** tool (all `>= 44×44px` touch targets).
+- **Interaction:** Tap-to-place (primary mobile flow), touch drag-and-drop onto board, drag off-board to delete. Tapping a square with the same selected piece clears it.
 - **Position Metadata:**
   - Side to move: `White (w)` / `Black (b)` segmented toggle.
   - Castling rights: `K`, `Q`, `k`, `q` checkboxes (auto-disabled if corresponding king/rook is not on home square).
-  - En passant target: text input (`-`, `a3..h3` for Black move, `a6..h6` for White move).
+  - En passant target: compact input (`-`, `a3..h3` for Black move, `a6..h6` for White move).
   - Halfmove clock & fullmove number inputs.
 - **Utilities:** `Clear Board` (with 1-step Undo toast), `Start Position`, `Flip Board`.
 
@@ -21,4 +21,4 @@ Bidirectional sync between board and monospace FEN field (`role="alert"` inline 
 
 ## 3. Handoff CTAs
 - **`Analyze Position`** (primary): disabled while FEN is invalid; loads FEN into Analysis mode and triggers engine evaluation.
-- **`Play From Here`** (secondary): disabled while FEN is invalid; starts local play against **The Magician `v1.5.0`** or pass-and-play.
+- **`Play From Here`** (secondary): disabled while FEN is invalid; starts local offline play against **The Magician `v1.5.0`** or pass-and-play.

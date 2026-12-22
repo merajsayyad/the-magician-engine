@@ -179,8 +179,9 @@ export function App() {
               Mode: <strong>{mode === "analyze" ? "Game Analysis" : "Local Play"}</strong>
             </div>
             <div class="muted">
-              Next: wire Tauri IPC events in <code>app/src-tauri/src/main.rs</code> to stream live{" "}
-              <code>info</code> / <code>bestmove</code> lines from <code>magician</code> v1.5.0.
+              Target: <strong>Android APK</strong> · Next: bundle NDK-built{" "}
+              <code>libmagician.so</code> (<code>v1.5.0</code>) and wire live{" "}
+              <code>uci-line</code> / <code>uci-exit</code> events.
             </div>
           </div>
         )}

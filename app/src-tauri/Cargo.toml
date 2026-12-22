@@ -2,7 +2,7 @@
 name = "the-magician-chess"
 version = "0.1.0"
 edition = "2021"
-description = "Offline-first Tauri v2 shell and UCI bridge for The Magician Engine v1.5.0"
+description = "Offline-first Android APK host and UCI bridge for The Magician Engine v1.5.0"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

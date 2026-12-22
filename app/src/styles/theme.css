@@ -44,6 +44,7 @@ body {
   background: var(--bg-canvas);
   color: var(--text-primary);
   font-family: system-ui, -apple-system, sans-serif;
+  overflow-x: hidden;
 }
 
 .tabular {
@@ -55,33 +56,52 @@ body {
   outline-offset: 2px;
 }
 
+/* Mobile-first Android portrait default */
 .shell {
   min-height: 100vh;
   display: grid;
-  grid-template-columns: 220px minmax(320px, 1fr) 360px;
-  gap: 16px;
-  padding: 16px;
+  grid-template-columns: 1fr;
+  gap: 12px;
+  padding:
+    max(12px, env(safe-area-inset-top))
+    max(12px, env(safe-area-inset-right))
+    max(12px, env(safe-area-inset-bottom))
+    max(12px, env(safe-area-inset-left));
 }
 
 .panel {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: 10px;
-  padding: 16px;
+  padding: 12px;
+}
+
+.nav-panel {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .nav-btn,
 .cta-btn {
   min-height: 44px;
-  width: 100%;
+  min-width: 44px;
   border-radius: 8px;
   border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
   color: var(--text-primary);
   cursor: pointer;
-  font-size: 0.95rem;
+  font-size: 0.9rem;
   font-weight: 600;
-  margin-bottom: 8px;
+  padding: 0 12px;
+}
+
+.nav-panel .nav-btn {
+  flex: 1 1 auto;
+}
+
+.cta-btn {
+  width: 100%;
 }
 
 .nav-btn[aria-pressed="true"],
@@ -96,19 +116,20 @@ body {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 12px;
+  gap: 10px;
 }
 
 .board-row {
   display: flex;
   align-items: stretch;
-  gap: 10px;
-  width: min(100%, 560px);
+  gap: 8px;
+  width: 100%;
+  max-width: 560px;
 }
 
 .eval-bar {
-  width: 16px;
-  border-radius: 6px;
+  width: 8px;
+  border-radius: 4px;
   background: #232a36;
   border: 1px solid var(--border-subtle);
   display: flex;
@@ -137,8 +158,9 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: clamp(1.1rem, 2.8vw, 2.1rem);
+  font-size: clamp(1.1rem, 5.5vw, 2.2rem);
   user-select: none;
+  touch-action: manipulation;
 }
 
 .sq.light {
@@ -152,10 +174,13 @@ body {
 }
 
 .pv-strip {
-  width: min(100%, 560px);
+  width: 100%;
+  max-width: 560px;
   font-family: ui-monospace, SFMono-Regular, monospace;
   font-size: 0.85rem;
   color: var(--text-muted);
+  overflow-x: auto;
+  white-space: nowrap;
 }
 
 .field {
@@ -206,30 +231,17 @@ body {
   cursor: pointer;
 }
 
-@media (max-width: 1279px) {
+/* Android landscape / foldable split layout */
+@media (orientation: landscape) and (min-width: 720px) {
   .shell {
-    grid-template-columns: 1fr 320px;
+    grid-template-columns: 1fr minmax(280px, 360px);
+    align-items: start;
   }
   .nav-panel {
     grid-column: 1 / -1;
-    display: flex;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-  .nav-panel .nav-btn {
-    width: auto;
-    flex: 1;
-    margin-bottom: 0;
-  }
-}
-
-@media (max-width: 767px) {
-  .shell {
-    grid-template-columns: 1fr;
-    padding: 12px;
   }
   .eval-bar {
-    width: 8px;
+    width: 12px;
   }
 }
 

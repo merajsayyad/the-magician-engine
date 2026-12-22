@@ -33,7 +33,7 @@ export const DEFAULT_ENGINE: EngineProfile = {
   version: "1.5.0",
   builtIn: true,
   protocol: "uci",
-  binaryPath: "magician",
+  binaryPath: "libmagician.so",
   defaultHashMb: 16,
   minHashMb: 1,
   maxHashMb: 32
