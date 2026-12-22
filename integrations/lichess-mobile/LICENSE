@@ -1,0 +1,15 @@
+GNU GENERAL PUBLIC LICENSE
+Version 3, 29 June 2007
+
+This integration overlay under integrations/lichess-mobile/ is licensed under
+the GNU General Public License v3.0 (GPLv3) to remain compatible with upstream
+lichess-org/mobile (https://github.com/lichess-org/mobile, GPLv3).
+
+License Boundary:
+- The Magician Engine (repository root: src/, tests/, main.cpp, Makefile, and
+  compiled standalone libmagician.so) remains strictly MIT-licensed as an
+  independent component.
+- This integration overlay and any combined APK built with lichess-org/mobile
+  are distributed under GPLv3 with MIT attribution retained for The Magician.
+
+Full GPLv3 text: https://www.gnu.org/licenses/gpl-3.0.txt
