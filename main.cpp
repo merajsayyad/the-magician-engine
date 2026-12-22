@@ -1,6 +1,7 @@
 #include "src/movegen.hpp"
 #include "src/position.hpp"
 #include "src/search.hpp"
+#include "src/tt.hpp"
 #include "src/types.hpp"
 
 #include <algorithm>
@@ -50,7 +51,18 @@ bool parse_strict_i64(std::string_view token, std::int64_t& out_value) noexcept 
     return true;
 }
 
-void handle_setoption(std::istringstream& iss, magician::EngineConfig& config) {
+void stop_worker(std::atomic<bool>& stop_flag, std::thread& worker) {
+    stop_flag.store(true, std::memory_order_relaxed);
+    if (worker.joinable()) {
+        worker.join();
+    }
+}
+
+void handle_setoption(std::istringstream& iss,
+                      magician::EngineConfig& config,
+                      magician::TranspositionTable& tt,
+                      std::atomic<bool>& stop_flag,
+                      std::thread& worker) {
     std::string token;
     if (!(iss >> token) || token != "name") {
         return;
@@ -83,11 +95,13 @@ void handle_setoption(std::istringstream& iss, magician::EngineConfig& config) {
         return;
     }
 
+    stop_worker(stop_flag, worker);
     config.hash_mb = std::clamp(
         requested_mb,
         magician::kMinHashMB,
         magician::kMaxHashMB
     );
+    tt.resize(config.hash_mb);
 }
 
 bool apply_uci_move(magician::Position& pos, std::string_view uci_move) {
@@ -176,15 +190,27 @@ void print_search_info(std::mutex& io_mutex, const magician::SearchInfo& info) {
     std::cout.flush();
 }
 
-void stop_worker(std::atomic<bool>& stop_flag, std::thread& worker) {
-    stop_flag.store(true, std::memory_order_relaxed);
-    if (worker.joinable()) {
-        worker.join();
+std::int64_t allocate_clock_budget_ms(std::int64_t remaining_ms,
+                                      std::int64_t inc_ms,
+                                      int movestogo) noexcept {
+    if (remaining_ms <= 0) {
+        return 1;
     }
+    constexpr std::int64_t kSafetyMarginMs = 20;
+    const std::int64_t clamped_rem = std::min(remaining_ms, magician::kMaxMovetimeMs);
+    const std::int64_t clamped_inc = std::clamp<std::int64_t>(inc_ms, 0, magician::kMaxMovetimeMs);
+    const std::int64_t usable = std::max<std::int64_t>(1, clamped_rem - kSafetyMarginMs);
+    const std::int64_t divisor = (movestogo > 0) ? std::max(1, movestogo) : 25;
+    std::int64_t budget = usable / divisor + clamped_inc / 2;
+    // Never exceed 50% of remaining usable time on a single move (except movestogo == 1).
+    const std::int64_t hard_cap = (movestogo == 1) ? usable : std::max<std::int64_t>(1, usable / 2);
+    budget = std::clamp<std::int64_t>(budget, 1, hard_cap);
+    return std::min(budget, magician::kMaxMovetimeMs);
 }
 
 void handle_go(std::istringstream& iss,
                const magician::Position& pos,
+               magician::TranspositionTable& tt,
                std::atomic<bool>& stop_flag,
                std::thread& worker,
                std::mutex& io_mutex) {
@@ -193,6 +219,13 @@ void handle_go(std::istringstream& iss,
     magician::SearchLimits limits{};
     bool has_depth = false;
     bool has_movetime = false;
+    bool has_wtime = false;
+    bool has_btime = false;
+    std::int64_t wtime = 0;
+    std::int64_t btime = 0;
+    std::int64_t winc = 0;
+    std::int64_t binc = 0;
+    int movestogo = 0;
     std::string token;
 
     while (iss >> token) {
@@ -210,6 +243,38 @@ void handle_go(std::istringstream& iss,
                 limits.movetime_ms = ms;
                 has_movetime = true;
             }
+        } else if (token == "wtime") {
+            std::string val;
+            if ((iss >> val) && parse_strict_i64(val, wtime) && wtime >= 0) {
+                has_wtime = true;
+            }
+        } else if (token == "btime") {
+            std::string val;
+            if ((iss >> val) && parse_strict_i64(val, btime) && btime >= 0) {
+                has_btime = true;
+            }
+        } else if (token == "winc") {
+            std::string val;
+            (void)((iss >> val) && parse_strict_i64(val, winc) && winc >= 0);
+        } else if (token == "binc") {
+            std::string val;
+            (void)((iss >> val) && parse_strict_i64(val, binc) && binc >= 0);
+        } else if (token == "movestogo") {
+            std::string val;
+            int mtg = 0;
+            if ((iss >> val) && parse_strict_int(val, mtg) && mtg >= 1) {
+                movestogo = mtg;
+            }
+        }
+    }
+
+    if (!has_movetime) {
+        if (pos.side_to_move() == magician::Color::White && has_wtime) {
+            limits.movetime_ms = allocate_clock_budget_ms(wtime, winc, movestogo);
+            has_movetime = true;
+        } else if (pos.side_to_move() == magician::Color::Black && has_btime) {
+            limits.movetime_ms = allocate_clock_budget_ms(btime, binc, movestogo);
+            has_movetime = true;
         }
     }
 
@@ -219,6 +284,7 @@ void handle_go(std::istringstream& iss,
 
     stop_flag.store(false, std::memory_order_relaxed);
     limits.stop = &stop_flag;
+    limits.tt = &tt;
 
     magician::Position search_pos = pos;
     worker = std::thread([search_pos, limits, &io_mutex]() mutable {
@@ -243,6 +309,7 @@ int main() {
     std::cin.tie(nullptr);
 
     magician::EngineConfig config{};
+    magician::TranspositionTable tt(config.hash_mb);
     magician::Position pos;
     pos.set_fen(kStartposFen);
 
@@ -264,12 +331,12 @@ int main() {
             std::lock_guard<std::mutex> lock(io_mutex);
             std::cout << "readyok" << std::endl;
         } else if (cmd == "setoption") {
-            handle_setoption(iss, config);
+            handle_setoption(iss, config, tt, stop_flag, worker);
         } else if (cmd == "position") {
             stop_worker(stop_flag, worker);
             handle_position(iss, pos);
         } else if (cmd == "go") {
-            handle_go(iss, pos, stop_flag, worker, io_mutex);
+            handle_go(iss, pos, tt, stop_flag, worker, io_mutex);
         } else if (cmd == "stop") {
             stop_worker(stop_flag, worker);
         } else if (cmd == "quit") {

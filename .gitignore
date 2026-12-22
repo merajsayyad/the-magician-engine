@@ -11,6 +11,10 @@ bin/
 # Compiled binaries
 magician
 magician.exe
+perft_suite
+search_test
+eval_test
+tt_test
 *.out
 *.exe
 
