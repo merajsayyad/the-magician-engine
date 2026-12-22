@@ -1,0 +1,36 @@
+# Build artifacts
+*.o
+*.obj
+*.d
+*.a
+*.so
+*.dylib
+build/
+bin/
+
+# Compiled binaries
+magician
+magician.exe
+*.out
+*.exe
+
+# Temporary keys, tokens, and environment files
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.pfx
+*.token
+secrets.*
+id_rsa*
+id_ed25519*
+
+# OS and editor metadata
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
