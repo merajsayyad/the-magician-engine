@@ -1,0 +1,8 @@
+{
+  "identifier": "default",
+  "description": "Default capabilities for The Magician Chess Android WebView",
+  "windows": ["main"],
+  "permissions": [
+    "core:default"
+  ]
+}
