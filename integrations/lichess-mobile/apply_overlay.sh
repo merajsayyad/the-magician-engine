@@ -49,17 +49,40 @@ else
   echo "WARNING: Root MIT LICENSE not found at ${REPO_ROOT}/LICENSE" >&2
 fi
 
-# 4. Ensure AndroidManifest extracts native libs so libmagician.so is executable.
+# 4. Enable legacy jniLibs packaging in Gradle (modern AGP equivalent of extractNativeLibs="true").
+#    Do NOT set android:extractNativeLibs in AndroidManifest.xml because AGP rejects it in packageDebug.
 MANIFEST="${TARGET_DIR}/android/app/src/main/AndroidManifest.xml"
-if [[ -f "$MANIFEST" ]]; then
-  if grep -q 'extractNativeLibs="false"' "$MANIFEST"; then
-    sed -i 's/extractNativeLibs="false"/extractNativeLibs="true"/g' "$MANIFEST"
-  elif ! grep -q 'extractNativeLibs' "$MANIFEST"; then
-    if grep -qE '<application$' "$MANIFEST"; then
-      sed -i 's/<application$/<application android:extractNativeLibs="true"/' "$MANIFEST"
-    else
-      sed -i 's/<application /<application android:extractNativeLibs="true" /' "$MANIFEST"
-    fi
+if [[ -f "$MANIFEST" ]] && grep -q 'extractNativeLibs=' "$MANIFEST"; then
+  sed -i -E 's/[[:space:]]*android:extractNativeLibs="[^"]*"//g' "$MANIFEST"
+fi
+
+GRADLE_KTS="${TARGET_DIR}/android/app/build.gradle.kts"
+GRADLE_GROOVY="${TARGET_DIR}/android/app/build.gradle"
+if [[ -f "$GRADLE_KTS" ]]; then
+  if ! grep -q 'useLegacyPackaging' "$GRADLE_KTS"; then
+    python3 - "$GRADLE_KTS" <<'PYEOF'
+import sys
+path = sys.argv[1]
+with open(path, 'r', encoding='utf-8') as f:
+    src = f.read()
+snippet = "\nandroid {\n    packaging {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }\n}\n"
+with open(path, 'w', encoding='utf-8') as f:
+    f.write(src + snippet)
+PYEOF
+    echo "OK: Enabled jniLibs.useLegacyPackaging = true in ${GRADLE_KTS}"
+  fi
+elif [[ -f "$GRADLE_GROOVY" ]]; then
+  if ! grep -q 'useLegacyPackaging' "$GRADLE_GROOVY"; then
+    python3 - "$GRADLE_GROOVY" <<'PYEOF'
+import sys
+path = sys.argv[1]
+with open(path, 'r', encoding='utf-8') as f:
+    src = f.read()
+snippet = "\nandroid {\n    packagingOptions {\n        jniLibs {\n            useLegacyPackaging true\n        }\n    }\n}\n"
+with open(path, 'w', encoding='utf-8') as f:
+    f.write(src + snippet)
+PYEOF
+    echo "OK: Enabled jniLibs.useLegacyPackaging true in ${GRADLE_GROOVY}"
   fi
 fi
 
