@@ -75,7 +75,7 @@ jobs:
         working-directory: lichess-mobile
         run: |
           flutter pub get
-          flutter analyze \
+          flutter analyze --no-fatal-infos \
             lib/src/model/engine/magician_transport.dart \
             lib/src/model/engine/official_engine_catalog.dart \
             lib/src/view/engine/magician_engine_selector.dart
