@@ -1,11 +1,12 @@
 import 'dart:io';
 
-import 'package:flutter/material.dart';
 import 'package:lichess_mobile/src/model/engine/magician_transport.dart';
 import 'package:lichess_mobile/src/model/engine/official_engine_catalog.dart';
+import 'package:material_ui/material_ui.dart';
 
-/// Touch-first Material 3 bottom sheet for selecting analysis engine
-/// (The Magician v1.5.0 pinned first & default) and downloading official UCI engines.
+/// Touch-first Material 3 bottom sheet for selecting the Game Analysis engine
+/// (The Magician v1.5.0 pinned first & default), built-in Lc0 / Stockfish Light,
+/// and downloading official UCI engines.
 class MagicianEngineSelectorSheet extends StatefulWidget {
   const MagicianEngineSelectorSheet({
     super.key,
@@ -45,8 +46,8 @@ class _MagicianEngineSelectorSheetState extends State<MagicianEngineSelectorShee
   String? _errorBanner;
 
   OfficialEngineEntry get _activeEntry {
-    if (widget.activeEngineId == kMagicianDefaultEngine.id) {
-      return kMagicianDefaultEngine;
+    for (final eng in kOfficialEngineCatalog) {
+      if (eng.id == widget.activeEngineId && eng.isBuiltIn) return eng;
     }
     for (final eng in widget.installedEngines) {
       if (eng.id == widget.activeEngineId) return eng;
@@ -56,7 +57,7 @@ class _MagicianEngineSelectorSheetState extends State<MagicianEngineSelectorShee
 
   int _clampForActive(int value) {
     final active = _activeEntry;
-    if (active.isBuiltIn) {
+    if (active.id == kMagicianDefaultEngine.id) {
       return MagicianTransport.clampHashMb(value);
     }
     return value.clamp(active.minHashMb, active.maxHashMb);
@@ -123,7 +124,11 @@ class _MagicianEngineSelectorSheetState extends State<MagicianEngineSelectorShee
     }
 
     setState(() {
-      _progress = const DownloadProgress(receivedBytes: 0, totalBytes: -1, phase: 'Probing UCI handshake…');
+      _progress = const DownloadProgress(
+        receivedBytes: 0,
+        totalBytes: -1,
+        phase: 'Probing UCI handshake…',
+      );
     });
     final handshakeOk = await _verifyUciHandshake(entry, result.filePath!);
     if (!mounted) return;
@@ -148,11 +153,20 @@ class _MagicianEngineSelectorSheetState extends State<MagicianEngineSelectorShee
     }
   }
 
+  Widget _selectionIcon(BuildContext context, bool selected) => Icon(
+    selected ? Icons.radio_button_checked : Icons.radio_button_off,
+    color: selected ? Theme.of(context).colorScheme.primary : null,
+  );
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isMagicianActive = widget.activeEngineId == kMagicianDefaultEngine.id;
+    final otherBuiltIn = kOfficialEngineCatalog
+        .where((e) => e.isBuiltIn && e.id != kMagicianDefaultEngine.id)
+        .toList();
     final downloadable = kOfficialEngineCatalog.where((e) => !e.isBuiltIn).toList();
+    final hasRange = _activeEntry.maxHashMb > _activeEntry.minHashMb;
 
     return SafeArea(
       child: ConstrainedBox(
@@ -186,12 +200,10 @@ class _MagicianEngineSelectorSheetState extends State<MagicianEngineSelectorShee
                     ListTile(
                       contentPadding: EdgeInsets.zero,
                       minVerticalPadding: 8,
-                      leading: Radio<String>(
-                        value: kMagicianDefaultEngine.id,
-                        groupValue: widget.activeEngineId,
-                        onChanged: (_) => widget.onSelectEngine(kMagicianDefaultEngine),
+                      leading: _selectionIcon(context, isMagicianActive),
+                      title: Text(
+                        '${kMagicianDefaultEngine.name} v${kMagicianDefaultEngine.version}',
                       ),
-                      title: Text('${kMagicianDefaultEngine.name} v${kMagicianDefaultEngine.version}'),
                       subtitle: Text(kMagicianDefaultEngine.subtitle),
                       trailing: Chip(
                         label: Text(isMagicianActive ? widget.statusLabel : 'Ready'),
@@ -202,9 +214,11 @@ class _MagicianEngineSelectorSheetState extends State<MagicianEngineSelectorShee
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text(_activeEntry.isBuiltIn
-                            ? 'Hash (MB · The Magician)'
-                            : 'Hash (MB · ${_activeEntry.name})'),
+                        Text(
+                          _activeEntry.id == kMagicianDefaultEngine.id
+                              ? 'Hash (MB · The Magician)'
+                              : 'Hash (MB · ${_activeEntry.name})',
+                        ),
                         Text('${_draftHashMb.round()} MB'),
                       ],
                     ),
@@ -215,16 +229,14 @@ class _MagicianEngineSelectorSheetState extends State<MagicianEngineSelectorShee
                       ),
                       min: _activeEntry.minHashMb.toDouble(),
                       max: _activeEntry.maxHashMb.toDouble(),
-                      divisions: _activeEntry.maxHashMb > _activeEntry.minHashMb
+                      divisions: hasRange
                           ? (_activeEntry.maxHashMb - _activeEntry.minHashMb).clamp(1, 255)
                           : null,
                       label: '${_draftHashMb.round()} MB',
                       semanticFormatterCallback: (v) =>
                           '${_activeEntry.name} hash size, ${v.round()} megabytes, adjustable from ${_activeEntry.minHashMb} to ${_activeEntry.maxHashMb}',
-                      onChanged: _activeEntry.maxHashMb > _activeEntry.minHashMb
-                          ? (v) => setState(() => _draftHashMb = v)
-                          : null,
-                      onChangeEnd: _activeEntry.maxHashMb > _activeEntry.minHashMb
+                      onChanged: hasRange ? (v) => setState(() => _draftHashMb = v) : null,
+                      onChangeEnd: hasRange
                           ? (v) => widget.onHashChanged(_clampForActive(v.round()))
                           : null,
                     ),
@@ -248,6 +260,19 @@ class _MagicianEngineSelectorSheetState extends State<MagicianEngineSelectorShee
                 ),
               ),
             ],
+            if (otherBuiltIn.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              Text('BUILT-IN ENGINES', style: theme.textTheme.labelSmall),
+              const SizedBox(height: 6),
+              for (final eng in otherBuiltIn)
+                ListTile(
+                  minTileHeight: 48,
+                  leading: _selectionIcon(context, widget.activeEngineId == eng.id),
+                  title: Text(eng.name),
+                  subtitle: Text(eng.subtitle),
+                  onTap: () => widget.onSelectEngine(eng),
+                ),
+            ],
             if (widget.installedEngines.any((e) => !e.isBuiltIn)) ...[
               const SizedBox(height: 16),
               Text('INSTALLED ENGINES', style: theme.textTheme.labelSmall),
@@ -255,11 +280,7 @@ class _MagicianEngineSelectorSheetState extends State<MagicianEngineSelectorShee
               for (final eng in widget.installedEngines.where((e) => !e.isBuiltIn))
                 ListTile(
                   minTileHeight: 48,
-                  leading: Radio<String>(
-                    value: eng.id,
-                    groupValue: widget.activeEngineId,
-                    onChanged: (_) => widget.onSelectEngine(eng),
-                  ),
+                  leading: _selectionIcon(context, widget.activeEngineId == eng.id),
                   title: Text('${eng.name} (${eng.version})'),
                   subtitle: Text(eng.subtitle),
                   onTap: () => widget.onSelectEngine(eng),

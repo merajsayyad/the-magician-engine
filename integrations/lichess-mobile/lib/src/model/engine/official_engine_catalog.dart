@@ -48,10 +48,39 @@ const kMagicianDefaultEngine = OfficialEngineEntry(
   maxHashMb: 32,
 );
 
-/// Curated catalog of official public GitHub release entries.
+/// Built-in upstream engines already packaged inside lichess-org/mobile.
+const kBuiltinLc0Engine = OfficialEngineEntry(
+  id: 'lc0-builtin',
+  name: 'Leela Chess Zero (Lc0)',
+  version: 'built-in',
+  isBuiltIn: true,
+  subtitle: 'Built-in Neural Engine · Ready instantly',
+  defaultHashMb: 16,
+  minHashMb: 1,
+  maxHashMb: 128,
+);
+
+const kBuiltinStockfishLightEngine = OfficialEngineEntry(
+  id: 'stockfish-light-builtin',
+  name: 'Stockfish 19 (Light)',
+  version: 'built-in',
+  isBuiltIn: true,
+  subtitle: 'Built-in · Fast 1MB NNUE · Ready instantly',
+  defaultHashMb: 16,
+  minHashMb: 1,
+  maxHashMb: 128,
+);
+
+/// Curated catalog of built-in engines and official public GitHub release entries.
 /// Only HTTPS GitHub release URLs are permitted by [isAllowedOfficialUrl].
+///
+/// Note: Rodent IV (`nescitus/rodent-iv`) and OpenTal (`bcm314/OpenTal`) do not
+/// publish precompiled Android arm64-v8a binaries on GitHub Releases, so no
+/// third-party/unofficial download URLs are bundled here.
 const kOfficialEngineCatalog = <OfficialEngineEntry>[
   kMagicianDefaultEngine,
+  kBuiltinLc0Engine,
+  kBuiltinStockfishLightEngine,
   OfficialEngineEntry(
     id: 'stockfish-official-arm64',
     name: 'Stockfish',

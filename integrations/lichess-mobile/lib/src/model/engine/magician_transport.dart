@@ -1,6 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:lichess_mobile/src/model/engine/engine_diagnostics.dart';
+import 'package:lichess_mobile/src/model/engine/engine_failure.dart';
+import 'package:lichess_mobile/src/model/engine/engine_spec.dart';
+import 'package:lichess_mobile/src/model/engine/engine_transport.dart';
 
 /// Offline stdin/stdout UCI transport for The Magician Engine v1.5.0
 /// (and optional downloaded official UCI engines) backed by [MagicianUciChannel].
@@ -35,7 +39,8 @@ class MagicianTransport {
   Future<String?> get death => _death.future;
   bool get isDead => _death.isCompleted;
 
-  static int clampHashMb(int value) => value.clamp(kMagicianMinHashMb, kMagicianMaxHashMb);
+  static int clampHashMb(int value) =>
+      value.clamp(kMagicianMinHashMb, kMagicianMaxHashMb);
 
   /// Starts the engine and resolves after strict `uci -> uciok -> setoption -> isready -> readyok`.
   static Future<MagicianTransport> connect({
@@ -103,6 +108,127 @@ class MagicianTransport {
     }
     if (!_lines.isClosed) {
       _lines.close();
+    }
+  }
+}
+
+/// Adapts [MagicianTransport] to Lichess Mobile's native [EngineTransport] contract
+/// so [EngineFactory] and [PositionEvaluator] drive The Magician v1.5.0 directly.
+class MagicianEngineTransport implements EngineTransport {
+  MagicianEngineTransport._(this.spec, this._inner) {
+    _controller.onListen = _replayStartupLines;
+    _sub = _inner.lines.listen(
+      _receive,
+      onError: (Object err, StackTrace st) {
+        _die(
+          EngineFailure(
+            kind: EngineFailureKind.runtime,
+            message: 'Magician UCI stream error',
+            engine: spec.label,
+            error: err,
+            stackTrace: st,
+          ),
+        );
+      },
+      onDone: () => _die(null),
+    );
+    unawaited(
+      _inner.death.then((reason) {
+        if (reason == null || _disposing) {
+          _die(null);
+        } else {
+          _die(
+            EngineFailure(
+              kind: EngineFailureKind.runtime,
+              message: reason,
+              engine: spec.label,
+            ),
+          );
+        }
+      }),
+    );
+  }
+
+  @override
+  final MagicianSpec spec;
+  final MagicianTransport _inner;
+  final StreamController<String> _controller = StreamController<String>.broadcast();
+  final Completer<EngineFailure?> _death = Completer<EngineFailure?>();
+  final List<String> _startupLines = [];
+  StreamSubscription<String>? _sub;
+  bool _replayed = false;
+  bool _disposing = false;
+  Future<void>? _disposal;
+
+  static Future<MagicianEngineTransport> connect(MagicianSpec spec) async {
+    final inner = await MagicianTransport.connect(
+      engineId: spec.engineId,
+      binaryPath: spec.binaryPath,
+      hashSizeInMb: MagicianTransport.clampHashMb(spec.hashMb),
+    );
+    return MagicianEngineTransport._(spec, inner);
+  }
+
+  @override
+  Stream<String> get lines => _controller.stream;
+
+  @override
+  Future<EngineFailure?> get death => _death.future;
+
+  @override
+  bool get isDead => _death.isCompleted;
+
+  @override
+  EngineDiagnostics? get diagnostics => null;
+
+  @override
+  void send(String command) {
+    if (_disposing || isDead) return;
+    unawaited(_inner.send(command));
+  }
+
+  @override
+  Future<void> dispose() {
+    if (_disposal != null) return _disposal!;
+    _disposing = true;
+    return _disposal = () async {
+      await _sub?.cancel();
+      _sub = null;
+      await _inner.dispose();
+      _die(null);
+      if (!_controller.isClosed) {
+        await _controller.close();
+      }
+    }();
+  }
+
+  void _replayStartupLines() {
+    if (_replayed) return;
+    _replayed = true;
+    for (final line in _startupLines) {
+      if (!_controller.isClosed) {
+        _controller.add(line);
+      }
+    }
+    _startupLines.clear();
+  }
+
+  void _receive(String line) {
+    if (_controller.isClosed) return;
+    final trimmed = line.trim();
+    if (trimmed.isEmpty) return;
+    if (_replayed) {
+      _controller.add(trimmed);
+    } else {
+      _startupLines.add(trimmed);
+    }
+  }
+
+  void _die(EngineFailure? failure) {
+    if (_death.isCompleted) return;
+    _death.complete(failure);
+    if (!_controller.isClosed) {
+      _controller.close();
     }
   }
 }
