@@ -17,6 +17,7 @@ class OfficialEngineEntry {
     this.defaultHashMb = 16,
     this.minHashMb = 1,
     this.maxHashMb = 32,
+    this.availabilityNote,
   });
 
   final String id;
@@ -34,6 +35,12 @@ class OfficialEngineEntry {
   final int defaultHashMb;
   final int minHashMb;
   final int maxHashMb;
+
+  /// Shown when no official prebuilt Android arm64 binary is published on GitHub Releases.
+  final String? availabilityNote;
+
+  bool get isDownloadable => !isBuiltIn && downloadUrl != null;
+  bool get isSourceOnly => !isBuiltIn && downloadUrl == null;
 }
 
 /// Built-in default: ALWAYS pinned first and used as automatic fallback.
@@ -54,7 +61,7 @@ const kBuiltinLc0Engine = OfficialEngineEntry(
   name: 'Leela Chess Zero (Lc0)',
   version: 'built-in',
   isBuiltIn: true,
-  subtitle: 'Built-in Neural Engine · Ready instantly',
+  subtitle: 'Built-in Neural Engine · Warning: requires large weights & heavy GPU/CPU backend',
   defaultHashMb: 16,
   minHashMb: 1,
   maxHashMb: 128,
@@ -73,10 +80,6 @@ const kBuiltinStockfishLightEngine = OfficialEngineEntry(
 
 /// Curated catalog of built-in engines and official public GitHub release entries.
 /// Only HTTPS GitHub release URLs are permitted by [isAllowedOfficialUrl].
-///
-/// Note: Rodent IV (`nescitus/rodent-iv`) and OpenTal (`bcm314/OpenTal`) do not
-/// publish precompiled Android arm64-v8a binaries on GitHub Releases, so no
-/// third-party/unofficial download URLs are bundled here.
 const kOfficialEngineCatalog = <OfficialEngineEntry>[
   kMagicianDefaultEngine,
   kBuiltinLc0Engine,
@@ -93,6 +96,22 @@ const kOfficialEngineCatalog = <OfficialEngineEntry>[
     defaultHashMb: 16,
     minHashMb: 1,
     maxHashMb: 256,
+  ),
+  OfficialEngineEntry(
+    id: 'rodent-iv-source',
+    name: 'Rodent IV',
+    version: 'source-only',
+    isBuiltIn: false,
+    subtitle: 'Official repo: nescitus/rodent-iv',
+    availabilityNote: 'No official prebuilt Android arm64 binary on GitHub Releases (source only).',
+  ),
+  OfficialEngineEntry(
+    id: 'opental-source',
+    name: 'OpenTal',
+    version: 'source-only',
+    isBuiltIn: false,
+    subtitle: 'Official repo: bcm314/OpenTal',
+    availabilityNote: 'No official prebuilt Android arm64 binary on GitHub Releases (source only).',
   ),
 ];
 

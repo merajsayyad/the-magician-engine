@@ -302,7 +302,15 @@ class _MagicianEngineSelectorSheetState extends State<MagicianEngineSelectorShee
                         style: theme.textTheme.bodySmall,
                       ),
                       const SizedBox(height: 10),
-                      if (_downloadingId == entry.id) ...[
+                      if (entry.isSourceOnly)
+                        Text(
+                          entry.availabilityNote ??
+                              'No official prebuilt Android arm64 binary available.',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        )
+                      else if (_downloadingId == entry.id) ...[
                         LinearProgressIndicator(value: _progress?.fraction),
                         const SizedBox(height: 6),
                         Row(

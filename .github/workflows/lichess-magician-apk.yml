@@ -77,6 +77,7 @@ jobs:
           flutter pub get
           flutter analyze --no-fatal-infos \
             lib/src/model/engine/magician_transport.dart \
+            lib/src/model/engine/magician_selection_provider.dart \
             lib/src/model/engine/official_engine_catalog.dart \
             lib/src/view/engine/magician_engine_selector.dart
           dart run build_runner build --delete-conflicting-outputs
