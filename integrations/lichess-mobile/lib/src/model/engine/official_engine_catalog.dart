@@ -318,18 +318,19 @@ class OfficialEngineDownloader {
 
       final total = response.contentLength;
       var received = 0;
-      sink = tempFile.openWrite();
+      final out = tempFile.openWrite();
+      sink = out;
 
       await for (final chunk in response) {
         if (_cancelled) {
-          await sink.close();
+          await out.close();
           sink = null;
           await _deleteIfExists(tempFile);
           return const DownloadResult.failure(
             'Download cancelled. Using The Magician v1.5.0 as fallback.',
           );
         }
-        sink.add(chunk);
+        out.add(chunk);
         received += chunk.length;
         onProgress?.call(DownloadProgress(
           receivedBytes: received,
@@ -338,8 +339,8 @@ class OfficialEngineDownloader {
         ));
       }
 
-      await sink.flush();
-      await sink.close();
+      await out.flush();
+      await out.close();
       sink = null;
 
       if (received <= 0) {
