@@ -79,6 +79,7 @@ jobs:
             lib/src/model/engine/magician_transport.dart \
             lib/src/model/engine/official_engine_catalog.dart \
             lib/src/view/engine/magician_engine_selector.dart
+          dart run build_runner build --delete-conflicting-outputs
           flutter build apk --debug --target-platform android-arm64
 
       - name: Upload Lichess + Magician APK artifact
