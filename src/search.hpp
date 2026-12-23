@@ -20,8 +20,10 @@ inline constexpr int kMaxExtensionsPerPath = 4;
 inline constexpr std::int64_t kMaxMovetimeMs = 24LL * 60 * 60 * 1000; // 24h overflow guard
 
 struct SearchLimits {
-    int max_depth = 6;
+    int max_depth = kDefaultTargetDepth;
     std::int64_t movetime_ms = 0; // 0 = no time limit
+    int multi_pv = kDefaultMultiPV;
+    int contempt_cp = kDefaultContemptCp;
     std::atomic<bool>* stop = nullptr;
     TranspositionTable* tt = nullptr;
 };
@@ -32,6 +34,7 @@ struct SearchInfo {
     std::uint64_t nodes = 0;
     std::int64_t elapsed_ms = 0;
     std::vector<Move> pv;
+    int multipv_index = 1;
 };
 
 struct SearchResult {
@@ -40,6 +43,8 @@ struct SearchResult {
     int depth = 0;
     std::uint64_t nodes = 0;
     std::vector<Move> pv;
+    std::vector<std::vector<Move>> multipv_pvs;
+    std::vector<Score> multipv_scores;
 };
 
 namespace detail {
@@ -149,36 +154,80 @@ public:
         }
 
         const int target_depth = std::clamp(limits.max_depth, 1, kMaxPly - 2);
-        Move prev_best{};
+        const int requested_mpv = std::clamp(limits.multi_pv, kMinMultiPV, kMaxMultiPV);
+        const int num_pv = static_cast<int>(std::min<std::size_t>(
+            static_cast<std::size_t>(requested_mpv), root_list.size()));
+        root_color_ = pos.side_to_move();
+        contempt_cp_ = std::clamp(limits.contempt_cp, kMinContemptCp, kMaxContemptCp);
+        std::vector<Move> prev_pv_moves;
+        prev_pv_moves.reserve(static_cast<std::size_t>(num_pv));
 
         for (int depth = 1; depth <= target_depth; ++depth) {
-            const Score score = negamax(pos, depth, 0, -kScoreInf, kScoreInf, 0, prev_best);
-            if (stopped_) {
+            excluded_root_.clear();
+            std::vector<std::vector<Move>> depth_pvs;
+            std::vector<Score> depth_scores;
+            depth_pvs.reserve(static_cast<std::size_t>(num_pv));
+            depth_scores.reserve(static_cast<std::size_t>(num_pv));
+            bool aborted_depth = false;
+
+            for (int pv_idx = 0; pv_idx < num_pv; ++pv_idx) {
+                const Move hint = (static_cast<std::size_t>(pv_idx) < prev_pv_moves.size())
+                    ? prev_pv_moves[static_cast<std::size_t>(pv_idx)]
+                    : Move{};
+                const Score score = negamax(pos, depth, 0, -kScoreInf, kScoreInf, 0, hint);
+                if (stopped_) {
+                    aborted_depth = true;
+                    break;
+                }
+
+                std::vector<Move> line;
+                const int len = pv_length_[0];
+                line.reserve(static_cast<std::size_t>(len));
+                for (int i = 0; i < len; ++i) {
+                    line.push_back(pv_table_[0][static_cast<std::size_t>(i)]);
+                }
+                if (line.empty()) {
+                    break;
+                }
+
+                excluded_root_.push_back(line[0]);
+                depth_pvs.push_back(line);
+                depth_scores.push_back(score);
+
+                if (pv_idx == 0) {
+                    result.depth = depth;
+                    result.score = score;
+                    result.nodes = nodes_;
+                    result.pv = line;
+                    result.best_move = line[0];
+                }
+
+                if (on_info) {
+                    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - start_time_).count();
+                    on_info(SearchInfo{depth, score, nodes_, elapsed, line, pv_idx + 1});
+                }
+            }
+
+            if (aborted_depth) {
                 break;
             }
 
-            result.depth = depth;
-            result.score = score;
-            result.nodes = nodes_;
-            result.pv.clear();
-            const int len = pv_length_[0];
-            result.pv.reserve(static_cast<std::size_t>(len));
-            for (int i = 0; i < len; ++i) {
-                result.pv.push_back(pv_table_[0][static_cast<std::size_t>(i)]);
-            }
-            if (!result.pv.empty()) {
-                result.best_move = result.pv[0];
-                prev_best = result.best_move;
+            if (!depth_pvs.empty()) {
+                result.multipv_pvs = depth_pvs;
+                result.multipv_scores = depth_scores;
+                prev_pv_moves.clear();
+                for (const auto& line : depth_pvs) {
+                    if (!line.empty()) {
+                        prev_pv_moves.push_back(line[0]);
+                    }
+                }
             }
 
-            if (on_info) {
-                const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-                    std::chrono::steady_clock::now() - start_time_).count();
-                on_info(SearchInfo{depth, score, nodes_, elapsed, result.pv});
-            }
-
-            // Early exit if a forced mate is proven within the current depth.
-            if (detail::is_mate_score(score) && detail::mate_distance_plies(score) <= depth) {
+            // Early exit when single-PV forced mate is proven within current depth.
+            if (num_pv == 1 &&
+                detail::is_mate_score(result.score) &&
+                detail::mate_distance_plies(result.score) <= depth) {
                 break;
             }
 
@@ -325,6 +374,20 @@ private:
         return alpha;
     }
 
+    Score draw_score(Color us) const noexcept {
+        return (us == root_color_) ? static_cast<Score>(-contempt_cp_)
+                                   : static_cast<Score>(contempt_cp_);
+    }
+
+    bool is_excluded_root(Move m) const noexcept {
+        for (const Move ex : excluded_root_) {
+            if (ex == m) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     Score negamax(Position& pos, int depth, int ply, Score alpha, Score beta,
                   int ext_count, Move hint = Move{}) noexcept {
         pv_length_[static_cast<std::size_t>(ply)] = 0;
@@ -345,12 +408,13 @@ private:
 
         const Score orig_alpha = alpha;
         const bool is_pv = (beta - alpha > 1);
+        const bool use_tt = (tt_ != nullptr) && !(ply == 0 && !excluded_root_.empty());
         Move tt_move = hint;
         std::uint64_t key = 0;
 
         ++nodes_;
 
-        if (tt_) {
+        if (use_tt) {
             key = zobrist::compute(pos);
             TTEntry tte{};
             if (tt_->probe(key, tte)) {
@@ -375,14 +439,23 @@ private:
         MoveList list;
         generate_legal_moves(pos, list);
         if (list.empty()) {
-            return in_chk ? mated_in(ply) : kScoreZero;
+            if (in_chk) {
+                return mated_in(ply);
+            }
+            return (ply == 0) ? kScoreZero : draw_score(us);
         }
 
         std::array<detail::ScoredMove, MoveList::kMaxMoves> ordered;
-        const std::size_t count = list.size();
-        for (std::size_t i = 0; i < count; ++i) {
-            const Move m = list[i];
-            ordered[i] = detail::ScoredMove{m, score_move(pos, m, ply, tt_move)};
+        std::size_t count = 0;
+        for (const Move m : list) {
+            if (ply == 0 && is_excluded_root(m)) {
+                continue;
+            }
+            ordered[count++] = detail::ScoredMove{m, score_move(pos, m, ply, tt_move)};
+        }
+
+        if (count == 0) {
+            return kScoreZero;
         }
 
         const Bitboard enemy_king_ring = detail::king_zone_bb(pos.king_square(~us));
@@ -395,18 +468,37 @@ private:
             const Move m = detail::pick_next(ordered, count, i);
             pos.make_move(m, st);
 
+            const bool gives_check = pos.in_check(pos.side_to_move());
+            const bool king_zone_capture = m.is_capture() && (square_bb(m.to()) & enemy_king_ring);
+            const bool king_zone_quiet = !m.is_capture() && (square_bb(m.to()) & enemy_king_ring);
+
             // Strictly bounded +1 ply selective extension for forcing King-hunt moves.
             int ext = 0;
-            if (depth <= 3 && ext_count < kMaxExtensionsPerPath) {
-                const bool gives_check = pos.in_check(pos.side_to_move());
-                const bool king_zone_capture = m.is_capture() && (square_bb(m.to()) & enemy_king_ring);
-                if (gives_check || king_zone_capture) {
-                    ext = 1;
-                }
+            if (depth <= 3 && ext_count < kMaxExtensionsPerPath && (gives_check || king_zone_capture)) {
+                ext = 1;
             }
 
-            const Score score = -negamax(
-                pos, base_next_depth + ext, ply + 1, -beta, -alpha, ext_count + ext);
+            // Cautious LMR: skip PV nodes, checks, captures, promotions, king-zone threats, killers/TT.
+            int reduction = 0;
+            const auto p = static_cast<std::size_t>(ply);
+            const bool is_killer = (m == killers_[p][0] || m == killers_[p][1]);
+            if (ply > 0 && depth >= 3 && i >= 4 && !is_pv && !in_chk && !gives_check &&
+                !m.is_capture() && !m.is_promotion() && !king_zone_quiet && !is_killer &&
+                !(m == tt_move)) {
+                reduction = (depth >= 6 && i >= 10) ? 2 : 1;
+            }
+
+            Score score = 0;
+            if (reduction > 0) {
+                const int reduced_depth = std::max(1, base_next_depth + ext - reduction);
+                score = -negamax(pos, reduced_depth, ply + 1, -alpha - 1, -alpha, ext_count + ext);
+                if (!stopped_ && score > alpha) {
+                    // Full-depth re-search if a quiet move unexpectedly beats alpha.
+                    score = -negamax(pos, base_next_depth + ext, ply + 1, -beta, -alpha, ext_count + ext);
+                }
+            } else {
+                score = -negamax(pos, base_next_depth + ext, ply + 1, -beta, -alpha, ext_count + ext);
+            }
             pos.unmake_move(m, st);
 
             if (stopped_) {
@@ -430,7 +522,7 @@ private:
             }
         }
 
-        if (tt_ && !stopped_) {
+        if (use_tt && !stopped_) {
             TTBound bound = TTBound::Exact;
             if (best_score <= orig_alpha) {
                 bound = TTBound::Upper;
@@ -446,6 +538,9 @@ private:
     std::uint64_t nodes_ = 0;
     bool stopped_ = false;
     bool use_deadline_ = false;
+    Color root_color_ = Color::White;
+    int contempt_cp_ = kDefaultContemptCp;
+    std::vector<Move> excluded_root_;
     SearchLimits limits_{};
     TranspositionTable* tt_ = nullptr;
     std::chrono::steady_clock::time_point start_time_{};

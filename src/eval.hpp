@@ -82,8 +82,8 @@ inline constexpr TaperedScore kTempoBonus       = { 10,  6 };
 
 inline constexpr int kShieldAdvancedPenalty = 10;
 inline constexpr int kShieldMissingPenalty  = 22;
-inline constexpr int kMaxKingAttackBonusMg  = 240;
-inline constexpr int kMaxInitiativeBonusMg  = 48;
+inline constexpr int kMaxKingAttackBonusMg  = 260;
+inline constexpr int kMaxInitiativeBonusMg  = 56;
 
 inline constexpr Score kEvalClamp = kScoreMate - kMaxPly - 1;
 

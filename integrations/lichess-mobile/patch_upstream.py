@@ -50,7 +50,7 @@ def main() -> None:
     replace_once(
         root / "lib/src/model/engine/engine_slot.dart",
         "  /// An engine reached over HTTP through the Lichess engine broker.",
-        "  /// The Magician v1.5.0 or a downloaded official local UCI engine.\n"
+        "  /// The Magician v1.6.0 or a downloaded official local UCI engine.\n"
         "  magician,\n\n"
         "  /// An engine reached over HTTP through the Lichess engine broker.",
         "  magician,",
@@ -62,8 +62,8 @@ def main() -> None:
 @immutable
 final class MagicianSpec extends EngineSpec {
   const MagicianSpec({
-    this.engineId = 'the-magician-v1.5.0',
-    this.engineName = 'The Magician 1.5.0',
+    this.engineId = 'the-magician-v1.6.0',
+    this.engineName = 'The Magician 1.6.0',
     this.binaryPath,
     this.hashMb = 16,
   });
@@ -121,7 +121,7 @@ final class MagicianSpec extends EngineSpec {
         "  if (spec is ExternalEngineSpec) return spec.engine.shortName;",
         "  if (spec is ExternalEngineSpec) return spec.engine.shortName;\n"
         "  if (spec is MagicianSpec) {\n"
-        "    if (spec.engineId == 'the-magician-v1.5.0') return 'Mag 1.5';\n"
+        "    if (spec.engineId == 'the-magician-v1.6.0') return 'Mag 1.6';\n"
         "    return spec.engineName;\n"
         "  }",
         "if (spec is MagicianSpec)",
@@ -146,7 +146,7 @@ final class MagicianSpec extends EngineSpec {
         "      if (mag.activeEngine.id == kMagicianDefaultEngine.id) {\n"
         "        return MagicianSpec(\n"
         "          engineId: kMagicianDefaultEngine.id,\n"
-        "          engineName: 'The Magician 1.5.0',\n"
+        "          engineName: 'The Magician 1.6.0',\n"
         "          hashMb: mag.clampedHashMb,\n"
         "        );\n"
         "      }\n"
@@ -229,6 +229,65 @@ final class MagicianSpec extends EngineSpec {
         "        ],\n"
         "      ),",
         "showMagicianEngineSelectorSheet(context, ref)",
+    )
+
+
+    # 8. engine_lines.dart: add compact +/- MultiPV controls above candidate lines.
+    lines_path = root / "lib/src/view/engine/engine_lines.dart"
+    replace_once(
+        lines_path,
+        "    return Column(\n"
+        "      mainAxisSize: MainAxisSize.min,\n"
+        "      crossAxisAlignment: CrossAxisAlignment.start,\n"
+        "      mainAxisAlignment: MainAxisAlignment.start,\n"
+        "      children: content,\n"
+        "    );",
+        "    return Column(\n"
+        "      mainAxisSize: MainAxisSize.min,\n"
+        "      crossAxisAlignment: CrossAxisAlignment.start,\n"
+        "      mainAxisAlignment: MainAxisAlignment.start,\n"
+        "      children: [\n"
+        "        Row(\n"
+        "          mainAxisAlignment: MainAxisAlignment.end,\n"
+        "          children: [\n"
+        "            Text(\n"
+        "              'PV $numEvalLines',\n"
+        "              style: TextStyle(\n"
+        "                fontSize: 11,\n"
+        "                fontWeight: FontWeight.w600,\n"
+        "                color: textShade(context, 0.7),\n"
+        "              ),\n"
+        "            ),\n"
+        "            IconButton(\n"
+        "              icon: const Icon(Icons.remove_circle_outline, size: 18),\n"
+        "              tooltip: 'Decrease MultiPV lines',\n"
+        "              visualDensity: VisualDensity.compact,\n"
+        "              padding: EdgeInsets.zero,\n"
+        "              constraints: const BoxConstraints(minWidth: 32, minHeight: 28),\n"
+        "              onPressed: numEvalLines > 1\n"
+        "                  ? () => ref\n"
+        "                      .read(engineEvaluationPreferencesProvider.notifier)\n"
+        "                      .setNumEvalLines(numEvalLines - 1)\n"
+        "                  : null,\n"
+        "            ),\n"
+        "            IconButton(\n"
+        "              icon: const Icon(Icons.add_circle_outline, size: 18),\n"
+        "              tooltip: 'Increase MultiPV lines',\n"
+        "              visualDensity: VisualDensity.compact,\n"
+        "              padding: EdgeInsets.zero,\n"
+        "              constraints: const BoxConstraints(minWidth: 32, minHeight: 28),\n"
+        "              onPressed: numEvalLines < 3\n"
+        "                  ? () => ref\n"
+        "                      .read(engineEvaluationPreferencesProvider.notifier)\n"
+        "                      .setNumEvalLines(numEvalLines + 1)\n"
+        "                  : null,\n"
+        "            ),\n"
+        "          ],\n"
+        "        ),\n"
+        "        ...content,\n"
+        "      ],\n"
+        "    );",
+        "Decrease MultiPV lines",
     )
 
 

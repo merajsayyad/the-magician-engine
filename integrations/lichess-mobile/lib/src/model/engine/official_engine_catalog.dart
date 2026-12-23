@@ -45,11 +45,11 @@ class OfficialEngineEntry {
 
 /// Built-in default: ALWAYS pinned first and used as automatic fallback.
 const kMagicianDefaultEngine = OfficialEngineEntry(
-  id: 'the-magician-v1.5.0',
+  id: 'the-magician-v1.6.0',
   name: 'The Magician',
-  version: '1.5.0',
+  version: '1.6.0',
   isBuiltIn: true,
-  subtitle: 'Built-in · Offline · Zero NNUE',
+  subtitle: 'Built-in · Alien-Plus · Offline · Zero NNUE',
   defaultHashMb: 16,
   minHashMb: 1,
   maxHashMb: 32,

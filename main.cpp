@@ -76,7 +76,7 @@ void handle_setoption(std::istringstream& iss,
         name += token;
     }
 
-    if (name != "Hash" || token != "value") {
+    if (token != "value") {
         return;
     }
 
@@ -90,18 +90,32 @@ void handle_setoption(std::istringstream& iss,
         return;
     }
 
-    int requested_mb = 0;
-    if (!parse_strict_int(value_str, requested_mb)) {
+    int requested = 0;
+    if (!parse_strict_int(value_str, requested)) {
         return;
     }
 
     stop_worker(stop_flag, worker);
-    config.hash_mb = std::clamp(
-        requested_mb,
-        magician::kMinHashMB,
-        magician::kMaxHashMB
-    );
-    tt.resize(config.hash_mb);
+    if (name == "Hash") {
+        config.hash_mb = std::clamp(
+            requested,
+            magician::kMinHashMB,
+            magician::kMaxHashMB
+        );
+        tt.resize(config.hash_mb);
+    } else if (name == "MultiPV") {
+        config.multi_pv = std::clamp(
+            requested,
+            magician::kMinMultiPV,
+            magician::kMaxMultiPV
+        );
+    } else if (name == "Contempt") {
+        config.contempt_cp = std::clamp(
+            requested,
+            magician::kMinContemptCp,
+            magician::kMaxContemptCp
+        );
+    }
 }
 
 bool apply_uci_move(magician::Position& pos, std::string_view uci_move) {
@@ -167,12 +181,21 @@ void print_uci_id(std::mutex& io_mutex) {
               << magician::kDefaultHashMB
               << " min " << magician::kMinHashMB
               << " max " << magician::kMaxHashMB << '\n'
+              << "option name MultiPV type spin default "
+              << magician::kDefaultMultiPV
+              << " min " << magician::kMinMultiPV
+              << " max " << magician::kMaxMultiPV << '\n'
+              << "option name Contempt type spin default "
+              << magician::kDefaultContemptCp
+              << " min " << magician::kMinContemptCp
+              << " max " << magician::kMaxContemptCp << '\n'
               << "uciok" << std::endl;
 }
 
 void print_search_info(std::mutex& io_mutex, const magician::SearchInfo& info) {
     std::lock_guard<std::mutex> lock(io_mutex);
-    std::cout << "info depth " << info.depth;
+    std::cout << "info depth " << info.depth
+              << " multipv " << info.multipv_index;
     if (magician::detail::is_mate_score(info.score)) {
         std::cout << " score mate " << magician::detail::mate_in_moves(info.score);
     } else {
@@ -210,6 +233,7 @@ std::int64_t allocate_clock_budget_ms(std::int64_t remaining_ms,
 
 void handle_go(std::istringstream& iss,
                const magician::Position& pos,
+               const magician::EngineConfig& config,
                magician::TranspositionTable& tt,
                std::atomic<bool>& stop_flag,
                std::thread& worker,
@@ -217,8 +241,12 @@ void handle_go(std::istringstream& iss,
     stop_worker(stop_flag, worker);
 
     magician::SearchLimits limits{};
+    limits.max_depth = magician::kDefaultTargetDepth;
+    limits.multi_pv = std::clamp(config.multi_pv, magician::kMinMultiPV, magician::kMaxMultiPV);
+    limits.contempt_cp = std::clamp(config.contempt_cp, magician::kMinContemptCp, magician::kMaxContemptCp);
     bool has_depth = false;
     bool has_movetime = false;
+    bool is_infinite = false;
     bool has_wtime = false;
     bool has_btime = false;
     std::int64_t wtime = 0;
@@ -236,6 +264,8 @@ void handle_go(std::istringstream& iss,
                 limits.max_depth = std::clamp(depth, 1, magician::kMaxPly - 2);
                 has_depth = true;
             }
+        } else if (token == "infinite") {
+            is_infinite = true;
         } else if (token == "movetime") {
             std::string val;
             std::int64_t ms = 0;
@@ -278,7 +308,7 @@ void handle_go(std::istringstream& iss,
         }
     }
 
-    if (has_movetime && !has_depth) {
+    if ((has_movetime || is_infinite) && !has_depth) {
         limits.max_depth = magician::kMaxPly - 2;
     }
 
@@ -336,7 +366,7 @@ int main() {
             stop_worker(stop_flag, worker);
             handle_position(iss, pos);
         } else if (cmd == "go") {
-            handle_go(iss, pos, tt, stop_flag, worker, io_mutex);
+            handle_go(iss, pos, config, tt, stop_flag, worker, io_mutex);
         } else if (cmd == "stop") {
             stop_worker(stop_flag, worker);
         } else if (cmd == "quit") {

@@ -57,8 +57,10 @@ class MagicianUciChannel(
             "start" -> {
                 val hashMb = (call.argument<Int>("hashMb") ?: DEFAULT_HASH_MB)
                     .coerceIn(MIN_HASH_MB, MAX_HASH_MB)
+                val multiPv = (call.argument<Int>("multiPv") ?: DEFAULT_MULTI_PV)
+                    .coerceIn(MIN_MULTI_PV, MAX_MULTI_PV)
                 val customPath = call.argument<String>("binaryPath")
-                executor.execute { handleStart(customPath, hashMb, result) }
+                executor.execute { handleStart(customPath, hashMb, multiPv, result) }
             }
             "send" -> {
                 val cmd = call.argument<String>("command")
@@ -79,7 +81,7 @@ class MagicianUciChannel(
         }
     }
 
-    private fun handleStart(customPath: String?, hashMb: Int, result: MethodChannel.Result) {
+    private fun handleStart(customPath: String?, hashMb: Int, multiPv: Int, result: MethodChannel.Result) {
         terminateProcess()
 
         val binary = if (!customPath.isNullOrBlank()) {
@@ -113,6 +115,7 @@ class MagicianUciChannel(
                 ?: throw IllegalStateException("Engine exited or timed out before uciok")
 
             writer.write("setoption name Hash value $hashMb\n")
+            writer.write("setoption name MultiPV value $multiPv\n")
             writer.write("isready\n")
             writer.flush()
             waitForToken(proc, reader, "readyok", HANDSHAKE_TIMEOUT_MS)
@@ -135,7 +138,7 @@ class MagicianUciChannel(
         timeoutMs: Long,
     ): String? {
         val deadline = System.currentTimeMillis() + timeoutMs
-        var idName = "The Magician 1.5.0"
+        var idName = "The Magician 1.6.0"
         while (System.currentTimeMillis() < deadline) {
             if (!reader.ready()) {
                 if (!proc.isAlive) {
@@ -242,6 +245,9 @@ class MagicianUciChannel(
         const val MIN_HASH_MB = 1
         const val MAX_HASH_MB = 32
         const val DEFAULT_HASH_MB = 16
+        const val MIN_MULTI_PV = 1
+        const val MAX_MULTI_PV = 5
+        const val DEFAULT_MULTI_PV = 1
         const val HANDSHAKE_TIMEOUT_MS = 5000L
     }
 }

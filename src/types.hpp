@@ -10,7 +10,7 @@ using Score = std::int32_t;
 
 inline constexpr std::string_view kEngineName = "The Magician";
 inline constexpr std::string_view kEngineAuthor = "The Magician Contributors";
-inline constexpr std::string_view kEngineVersion = "1.5.0";
+inline constexpr std::string_view kEngineVersion = "1.6.0";
 
 inline constexpr int kColorCount = 2;
 inline constexpr int kPieceTypeCount = 6;
@@ -26,6 +26,15 @@ inline constexpr int kMaxPly = 128;
 inline constexpr int kDefaultHashMB = 16;
 inline constexpr int kMinHashMB = 1;
 inline constexpr int kMaxHashMB = 32;
+
+// Bounded MultiPV and Alien-Plus search configuration.
+inline constexpr int kDefaultMultiPV = 1;
+inline constexpr int kMinMultiPV = 1;
+inline constexpr int kMaxMultiPV = 5;
+inline constexpr int kDefaultContemptCp = 12;
+inline constexpr int kMinContemptCp = -50;
+inline constexpr int kMaxContemptCp = 50;
+inline constexpr int kDefaultTargetDepth = 16;
 
 constexpr Score mate_in(int ply) noexcept {
     return kScoreMate - static_cast<Score>(ply);
@@ -81,6 +90,8 @@ enum class Square : std::uint8_t {
 
 struct EngineConfig {
     int hash_mb = kDefaultHashMB;
+    int multi_pv = kDefaultMultiPV;
+    int contempt_cp = kDefaultContemptCp;
 };
 
 } // namespace magician
