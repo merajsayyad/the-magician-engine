@@ -34,15 +34,79 @@ cp "${OVERLAY_DIR}/lib/src/model/engine/magician_transport.dart" \
 cp "${OVERLAY_DIR}/lib/src/view/engine/magician_engine_selector.dart" \
    "${TARGET_DIR}/lib/src/view/engine/"
 
-# 3. Copy MIT attribution notice alongside GPLv3 overlay license.
+# 3. Copy full GPLv3 text, overlay boundary notice, and root MIT engine license.
+REPO_ROOT="$(cd "${OVERLAY_DIR}/../.." && pwd)"
 mkdir -p "${TARGET_DIR}/third_party/the-magician-engine"
-cp "${OVERLAY_DIR}/LICENSE" "${TARGET_DIR}/third_party/the-magician-engine/OVERLAY_GPLV3.txt"
+cp "${OVERLAY_DIR}/LICENSE" "${TARGET_DIR}/third_party/the-magician-engine/OVERLAY_NOTICE.txt"
+if [[ -f "${OVERLAY_DIR}/GPL-3.0.txt" ]]; then
+  cp "${OVERLAY_DIR}/GPL-3.0.txt" "${TARGET_DIR}/third_party/the-magician-engine/OVERLAY_GPLV3.txt"
+else
+  echo "WARNING: Full GPLv3 text not found at ${OVERLAY_DIR}/GPL-3.0.txt" >&2
+fi
+if [[ -f "${REPO_ROOT}/LICENSE" ]]; then
+  cp "${REPO_ROOT}/LICENSE" "${TARGET_DIR}/third_party/the-magician-engine/ENGINE_MIT_LICENSE.txt"
+else
+  echo "WARNING: Root MIT LICENSE not found at ${REPO_ROOT}/LICENSE" >&2
+fi
 
 # 4. Ensure AndroidManifest extracts native libs so libmagician.so is executable.
 MANIFEST="${TARGET_DIR}/android/app/src/main/AndroidManifest.xml"
-if [[ -f "$MANIFEST" ]] && ! grep -q 'extractNativeLibs' "$MANIFEST"; then
-  sed -i 's/<application$/<application android:extractNativeLibs="true"/' "$MANIFEST"
-  sed -i 's/<application /<application android:extractNativeLibs="true" /' "$MANIFEST"
+if [[ -f "$MANIFEST" ]]; then
+  if grep -q 'extractNativeLibs="false"' "$MANIFEST"; then
+    sed -i 's/extractNativeLibs="false"/extractNativeLibs="true"/g' "$MANIFEST"
+  elif ! grep -q 'extractNativeLibs' "$MANIFEST"; then
+    if grep -qE '<application$' "$MANIFEST"; then
+      sed -i 's/<application$/<application android:extractNativeLibs="true"/' "$MANIFEST"
+    else
+      sed -i 's/<application /<application android:extractNativeLibs="true" /' "$MANIFEST"
+    fi
+  fi
+fi
+
+# 5. Wire MagicianUciChannel into MainActivity.kt (idempotent) or print exact snippet.
+MAIN_ACTIVITY=$(find "${TARGET_DIR}/android/app/src/main/kotlin" -name 'MainActivity.kt' 2>/dev/null | head -n 1 || true)
+if [[ -n "$MAIN_ACTIVITY" ]]; then
+  if grep -q 'MagicianUciChannel' "$MAIN_ACTIVITY"; then
+    echo "OK: MagicianUciChannel already wired in ${MAIN_ACTIVITY}"
+  elif grep -q 'super\.configureFlutterEngine(flutterEngine)' "$MAIN_ACTIVITY"; then
+    python3 - "$MAIN_ACTIVITY" <<'PYEOF'
+import sys
+path = sys.argv[1]
+with open(path, 'r', encoding='utf-8') as f:
+    src = f.read()
+
+import_line = 'import org.lichess.mobile.magician.MagicianUciChannel\n'
+if import_line not in src:
+    lines = src.splitlines(keepends=True)
+    idx = 0
+    for i, line in enumerate(lines):
+        if line.startswith('package '):
+            idx = i + 1
+            break
+    lines.insert(idx, '\n' + import_line)
+    src = ''.join(lines)
+
+hook = 'super.configureFlutterEngine(flutterEngine)'
+replacement = (
+    'super.configureFlutterEngine(flutterEngine)\n'
+    '        MagicianUciChannel(this, flutterEngine.dartExecutor.binaryMessenger)'
+)
+src = src.replace(hook, replacement, 1)
+
+with open(path, 'w', encoding='utf-8') as f:
+    f.write(src)
+PYEOF
+    echo "OK: Auto-wired MagicianUciChannel in ${MAIN_ACTIVITY}"
+  else
+    echo "NOTE: Add the following to ${MAIN_ACTIVITY}:"
+    echo "  import org.lichess.mobile.magician.MagicianUciChannel"
+    echo "  override fun configureFlutterEngine(flutterEngine: FlutterEngine) {"
+    echo "      super.configureFlutterEngine(flutterEngine)"
+    echo "      MagicianUciChannel(this, flutterEngine.dartExecutor.binaryMessenger)"
+    echo "  }"
+  fi
+else
+  echo "NOTE: MainActivity.kt not found; wire MagicianUciChannel(this, flutterEngine.dartExecutor.binaryMessenger) in configureFlutterEngine()."
 fi
 
 echo "Applied The Magician v1.5.0 overlay to ${TARGET_DIR}"

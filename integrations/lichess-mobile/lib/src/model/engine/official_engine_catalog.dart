@@ -1,5 +1,5 @@
-import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
@@ -111,10 +111,160 @@ class DownloadResult {
   final bool fellBackToMagician;
 }
 
+/// Returns true if the URL path points to a `.tar` archive.
+bool isTarArchiveUrl(String url) {
+  final uri = Uri.tryParse(url);
+  if (uri == null) return false;
+  return uri.path.toLowerCase().endsWith('.tar');
+}
+
+int? _parseTarOctal(Uint8List header, int offset, int length) {
+  final slice = header.sublist(offset, offset + length);
+  final str = String.fromCharCodes(slice)
+      .split('\x00')
+      .first
+      .trim();
+  if (str.isEmpty) return 0;
+  return int.tryParse(str, radix: 8);
+}
+
+String _readTarString(Uint8List header, int offset, int length) {
+  final slice = header.sublist(offset, offset + length);
+  final end = slice.indexOf(0);
+  final valid = end == -1 ? slice : slice.sublist(0, end);
+  return String.fromCharCodes(valid).trim();
+}
+
+bool _isSafeTarMemberName(String name) {
+  if (name.isEmpty || name.startsWith('/') || name.startsWith('\\')) {
+    return false;
+  }
+  final parts = name.split(RegExp(r'[/\\]'));
+  return !parts.any((p) => p == '..');
+}
+
+bool _isSkippableAssetName(String name) {
+  final lower = name.toLowerCase();
+  return lower.endsWith('.txt') ||
+      lower.endsWith('.md') ||
+      lower.endsWith('.json') ||
+      lower.endsWith('.sha256') ||
+      lower.endsWith('.sig') ||
+      lower.endsWith('.license') ||
+      lower.endsWith('/copying') ||
+      lower == 'copying' ||
+      lower.endsWith('/authors') ||
+      lower == 'authors';
+}
+
+/// Pure-Dart POSIX ustar `.tar` extractor (zero extra pub dependencies).
+/// Finds the largest safe regular non-metadata file inside [tarFile], writes it
+/// to [outputFile], and refuses path-traversal entries or empty results.
+Future<bool> _extractExecutableFromTar(
+  File tarFile,
+  File outputFile, {
+  String? preferredToken,
+}) async {
+  final raf = await tarFile.open(mode: FileMode.read);
+  try {
+    final fileLen = await raf.length();
+    int? chosenOffset;
+    int chosenSize = -1;
+    bool chosenPreferred = false;
+
+    final token = preferredToken?.toLowerCase();
+    var offset = 0;
+    while (offset + 512 <= fileLen) {
+      await raf.setPosition(offset);
+      final header = await raf.read(512);
+      if (header.length < 512) break;
+
+      // Two consecutive zero blocks mark end-of-archive.
+      var allZero = true;
+      for (final b in header) {
+        if (b != 0) {
+          allZero = false;
+          break;
+        }
+      }
+      if (allZero) break;
+
+      final rawName = _readTarString(header, 0, 100);
+      final prefix = _readTarString(header, 345, 155);
+      final fullName = prefix.isNotEmpty ? '$prefix/$rawName' : rawName;
+      final size = _parseTarOctal(header, 124, 12);
+      final typeFlag = header[156];
+
+      if (size == null || size < 0) {
+        return false;
+      }
+
+      final dataOffset = offset + 512;
+      final paddedSize = ((size + 511) ~/ 512) * 512;
+      if (dataOffset + size > fileLen) {
+        return false;
+      }
+
+      final isRegularFile = typeFlag == 0 || typeFlag == 48; // '\0' or '0'
+      if (isRegularFile &&
+          size > 0 &&
+          _isSafeTarMemberName(fullName) &&
+          !_isSkippableAssetName(fullName)) {
+        final baseName = fullName.split('/').last.toLowerCase();
+        final isPreferred = token != null && token.isNotEmpty && baseName.contains(token);
+        if ((isPreferred && !chosenPreferred) ||
+            (isPreferred == chosenPreferred && size > chosenSize)) {
+          chosenOffset = dataOffset;
+          chosenSize = size;
+          chosenPreferred = isPreferred;
+        }
+      }
+
+      offset = dataOffset + paddedSize;
+    }
+
+    if (chosenOffset == null || chosenSize <= 0) {
+      return false;
+    }
+
+    await raf.setPosition(chosenOffset);
+    final sink = outputFile.openWrite();
+    try {
+      var remaining = chosenSize;
+      const chunkSize = 64 * 1024;
+      while (remaining > 0) {
+        final toRead = remaining < chunkSize ? remaining : chunkSize;
+        final chunk = await raf.read(toRead);
+        if (chunk.isEmpty) {
+          return false;
+        }
+        sink.add(chunk);
+        remaining -= chunk.length;
+      }
+      await sink.flush();
+    } finally {
+      await sink.close();
+    }
+    return true;
+  } finally {
+    await raf.close();
+  }
+}
+
+Future<bool> _makeExecutable(File file) async {
+  try {
+    final res = await Process.run('chmod', ['0755', file.path]);
+    return res.exitCode == 0;
+  } catch (_) {
+    return false;
+  }
+}
+
 /// Atomic one-click downloader for official public GitHub release engine assets.
 ///
 /// - Rejects any non-official or non-HTTPS URL.
 /// - Streams to a `.part` temp file and deletes it on cancel/error/SHA-256 mismatch.
+/// - Safely extracts `.tar` release archives and sets `chmod 0755` on the binary.
 /// - Reports `fellBackToMagician: true` on any failure so UI always keeps The Magician v1.5.0 active.
 class OfficialEngineDownloader {
   OfficialEngineDownloader({HttpClient? client}) : _client = client ?? HttpClient();
@@ -129,6 +279,12 @@ class OfficialEngineDownloader {
   void dispose() {
     _cancelled = true;
     _client.close(force: true);
+  }
+
+  Future<void> _deleteIfExists(File file) async {
+    try {
+      if (await file.exists()) await file.delete();
+    } catch (_) {}
   }
 
   Future<DownloadResult> download({
@@ -147,6 +303,7 @@ class OfficialEngineDownloader {
     await targetDir.create(recursive: true);
     final finalFile = File('${targetDir.path}/${entry.id}.bin');
     final tempFile = File('${targetDir.path}/${entry.id}.part');
+    final extractedTemp = File('${targetDir.path}/${entry.id}.extract.part');
 
     IOSink? sink;
     try {
@@ -167,7 +324,7 @@ class OfficialEngineDownloader {
         if (_cancelled) {
           await sink.close();
           sink = null;
-          if (await tempFile.exists()) await tempFile.delete();
+          await _deleteIfExists(tempFile);
           return const DownloadResult.failure(
             'Download cancelled. Using The Magician v1.5.0 as fallback.',
           );
@@ -185,6 +342,13 @@ class OfficialEngineDownloader {
       await sink.close();
       sink = null;
 
+      if (received <= 0) {
+        await _deleteIfExists(tempFile);
+        return const DownloadResult.failure(
+          'Downloaded file was empty. Using The Magician v1.5.0 as fallback.',
+        );
+      }
+
       // SHA-256 verification when a pinned digest is provided.
       var verified = false;
       final expected = entry.expectedSha256?.toLowerCase().trim();
@@ -196,7 +360,7 @@ class OfficialEngineDownloader {
         ));
         final digest = await sha256.bind(tempFile.openRead()).first;
         if (digest.toString().toLowerCase() != expected) {
-          if (await tempFile.exists()) await tempFile.delete();
+          await _deleteIfExists(tempFile);
           return const DownloadResult.failure(
             'SHA-256 mismatch. File discarded. Using The Magician v1.5.0 as fallback.',
           );
@@ -204,16 +368,46 @@ class OfficialEngineDownloader {
         verified = true;
       }
 
+      // Extract binary if the release asset is a `.tar` archive.
+      File candidate = tempFile;
+      if (isTarArchiveUrl(url)) {
+        onProgress?.call(DownloadProgress(
+          receivedBytes: received,
+          totalBytes: total,
+          phase: 'Extracting engine binary…',
+        ));
+        final extracted = await _extractExecutableFromTar(
+          tempFile,
+          extractedTemp,
+          preferredToken: entry.name,
+        );
+        await _deleteIfExists(tempFile);
+        if (!extracted) {
+          await _deleteIfExists(extractedTemp);
+          return const DownloadResult.failure(
+            'Archive did not contain a valid engine binary. Using The Magician v1.5.0 as fallback.',
+          );
+        }
+        candidate = extractedTemp;
+      }
+
+      final chmodOk = await _makeExecutable(candidate);
+      if (!chmodOk) {
+        await _deleteIfExists(candidate);
+        return const DownloadResult.failure(
+          'Could not mark engine binary executable. Using The Magician v1.5.0 as fallback.',
+        );
+      }
+
       // Atomic replace on Android/POSIX within the same directory.
-      await tempFile.rename(finalFile.path);
+      await candidate.rename(finalFile.path);
       return DownloadResult.success(finalFile.path, sha256Verified: verified);
     } catch (e) {
       try {
         await sink?.close();
       } catch (_) {}
-      if (await tempFile.exists()) {
-        await tempFile.delete();
-      }
+      await _deleteIfExists(tempFile);
+      await _deleteIfExists(extractedTemp);
       return DownloadResult.failure(
         'Download error ($e). Using The Magician v1.5.0 as fallback.',
       );

@@ -17,6 +17,7 @@ class MagicianEngineSelectorSheet extends StatefulWidget {
     required this.onSelectEngine,
     required this.onHashChanged,
     required this.onEngineDownloaded,
+    this.onVerifyEngine,
   });
 
   final String activeEngineId;
@@ -28,22 +29,44 @@ class MagicianEngineSelectorSheet extends StatefulWidget {
   final ValueChanged<int> onHashChanged;
   final void Function(OfficialEngineEntry entry, String path, bool verified) onEngineDownloaded;
 
+  /// Optional custom UCI handshake verifier invoked after download/extraction.
+  /// Defaults to probing `uci -> uciok -> setoption -> isready -> readyok` via [MagicianTransport].
+  final Future<bool> Function(OfficialEngineEntry entry, String path)? onVerifyEngine;
+
   @override
   State<MagicianEngineSelectorSheet> createState() => _MagicianEngineSelectorSheetState();
 }
 
 class _MagicianEngineSelectorSheetState extends State<MagicianEngineSelectorSheet> {
   final OfficialEngineDownloader _downloader = OfficialEngineDownloader();
-  late double _draftHashMb = MagicianTransport.clampHashMb(widget.hashMb).toDouble();
+  late double _draftHashMb = _clampForActive(widget.hashMb).toDouble();
   String? _downloadingId;
   DownloadProgress? _progress;
   String? _errorBanner;
 
+  OfficialEngineEntry get _activeEntry {
+    if (widget.activeEngineId == kMagicianDefaultEngine.id) {
+      return kMagicianDefaultEngine;
+    }
+    for (final eng in widget.installedEngines) {
+      if (eng.id == widget.activeEngineId) return eng;
+    }
+    return kMagicianDefaultEngine;
+  }
+
+  int _clampForActive(int value) {
+    final active = _activeEntry;
+    if (active.isBuiltIn) {
+      return MagicianTransport.clampHashMb(value);
+    }
+    return value.clamp(active.minHashMb, active.maxHashMb);
+  }
+
   @override
   void didUpdateWidget(covariant MagicianEngineSelectorSheet oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.hashMb != widget.hashMb) {
-      _draftHashMb = MagicianTransport.clampHashMb(widget.hashMb).toDouble();
+    if (oldWidget.hashMb != widget.hashMb || oldWidget.activeEngineId != widget.activeEngineId) {
+      _draftHashMb = _clampForActive(widget.hashMb).toDouble();
     }
   }
 
@@ -51,6 +74,25 @@ class _MagicianEngineSelectorSheetState extends State<MagicianEngineSelectorShee
   void dispose() {
     _downloader.dispose();
     super.dispose();
+  }
+
+  Future<bool> _verifyUciHandshake(OfficialEngineEntry entry, String path) async {
+    MagicianTransport? probe;
+    try {
+      if (widget.onVerifyEngine != null) {
+        return await widget.onVerifyEngine!(entry, path);
+      }
+      probe = await MagicianTransport.connect(
+        engineId: entry.id,
+        binaryPath: path,
+        hashSizeInMb: MagicianTransport.clampHashMb(entry.defaultHashMb),
+      );
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      await probe?.dispose();
+    }
   }
 
   Future<void> _startDownload(OfficialEngineEntry entry) async {
@@ -70,15 +112,38 @@ class _MagicianEngineSelectorSheetState extends State<MagicianEngineSelectorShee
     );
 
     if (!mounted) return;
+    if (result.filePath == null) {
+      setState(() {
+        _downloadingId = null;
+        _progress = null;
+        _errorBanner = result.error ?? 'Using The Magician v1.5.0 as fallback.';
+      });
+      widget.onSelectEngine(kMagicianDefaultEngine);
+      return;
+    }
+
+    setState(() {
+      _progress = const DownloadProgress(receivedBytes: 0, totalBytes: -1, phase: 'Probing UCI handshake…');
+    });
+    final handshakeOk = await _verifyUciHandshake(entry, result.filePath!);
+    if (!mounted) return;
+
     setState(() {
       _downloadingId = null;
       _progress = null;
     });
 
-    if (result.filePath != null) {
+    if (handshakeOk) {
       widget.onEngineDownloaded(entry, result.filePath!, result.sha256Verified);
     } else {
-      setState(() => _errorBanner = result.error ?? 'Using The Magician v1.5.0 as fallback.');
+      try {
+        final badFile = File(result.filePath!);
+        if (await badFile.exists()) await badFile.delete();
+      } catch (_) {}
+      setState(() {
+        _errorBanner =
+            '${entry.name} failed UCI handshake verification and was removed. Using The Magician v1.5.0 as fallback.';
+      });
       widget.onSelectEngine(kMagicianDefaultEngine);
     }
   }
@@ -137,22 +202,31 @@ class _MagicianEngineSelectorSheetState extends State<MagicianEngineSelectorShee
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text('Hash (MB)'),
+                        Text(_activeEntry.isBuiltIn
+                            ? 'Hash (MB · The Magician)'
+                            : 'Hash (MB · ${_activeEntry.name})'),
                         Text('${_draftHashMb.round()} MB'),
                       ],
                     ),
                     Slider(
-                      value: _draftHashMb,
-                      min: MagicianTransport.kMagicianMinHashMb.toDouble(),
-                      max: MagicianTransport.kMagicianMaxHashMb.toDouble(),
-                      divisions:
-                          MagicianTransport.kMagicianMaxHashMb - MagicianTransport.kMagicianMinHashMb,
+                      value: _draftHashMb.clamp(
+                        _activeEntry.minHashMb.toDouble(),
+                        _activeEntry.maxHashMb.toDouble(),
+                      ),
+                      min: _activeEntry.minHashMb.toDouble(),
+                      max: _activeEntry.maxHashMb.toDouble(),
+                      divisions: _activeEntry.maxHashMb > _activeEntry.minHashMb
+                          ? (_activeEntry.maxHashMb - _activeEntry.minHashMb).clamp(1, 255)
+                          : null,
                       label: '${_draftHashMb.round()} MB',
                       semanticFormatterCallback: (v) =>
-                          'The Magician hash size, ${v.round()} megabytes, adjustable from 1 to 32',
-                      onChanged: (v) => setState(() => _draftHashMb = v),
-                      onChangeEnd: (v) =>
-                          widget.onHashChanged(MagicianTransport.clampHashMb(v.round())),
+                          '${_activeEntry.name} hash size, ${v.round()} megabytes, adjustable from ${_activeEntry.minHashMb} to ${_activeEntry.maxHashMb}',
+                      onChanged: _activeEntry.maxHashMb > _activeEntry.minHashMb
+                          ? (v) => setState(() => _draftHashMb = v)
+                          : null,
+                      onChangeEnd: _activeEntry.maxHashMb > _activeEntry.minHashMb
+                          ? (v) => widget.onHashChanged(_clampForActive(v.round()))
+                          : null,
                     ),
                   ],
                 ),
