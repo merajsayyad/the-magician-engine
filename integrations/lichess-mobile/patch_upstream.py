@@ -50,7 +50,7 @@ def main() -> None:
     replace_once(
         root / "lib/src/model/engine/engine_slot.dart",
         "  /// An engine reached over HTTP through the Lichess engine broker.",
-        "  /// The Magician v1.6.0 or a downloaded official local UCI engine.\n"
+        "  /// The Magician v1.6.1 or a downloaded official local UCI engine.\n"
         "  magician,\n\n"
         "  /// An engine reached over HTTP through the Lichess engine broker.",
         "  magician,",
@@ -62,16 +62,18 @@ def main() -> None:
 @immutable
 final class MagicianSpec extends EngineSpec {
   const MagicianSpec({
-    this.engineId = 'the-magician-v1.6.0',
-    this.engineName = 'The Magician 1.6.0',
+    this.engineId = 'the-magician-v1.6.1',
+    this.engineName = 'The Magician 1.6.1',
     this.binaryPath,
     this.hashMb = 16,
+    this.chaos = 25,
   });
 
   final String engineId;
   final String engineName;
   final String? binaryPath;
   final int hashMb;
+  final int chaos;
 
   @override
   EngineSlot get slot => EngineSlot.magician;
@@ -85,13 +87,14 @@ final class MagicianSpec extends EngineSpec {
       other is MagicianSpec &&
           other.engineId == engineId &&
           other.binaryPath == binaryPath &&
-          other.hashMb == hashMb;
+          other.hashMb == hashMb &&
+          other.chaos == chaos;
 
   @override
-  int get hashCode => Object.hash(engineId, binaryPath, hashMb);
+  int get hashCode => Object.hash(engineId, binaryPath, hashMb, chaos);
 
   @override
-  String toString() => 'MagicianSpec($engineId, hash=${hashMb}MB)';
+  String toString() => 'MagicianSpec($engineId, hash=${hashMb}MB, chaos=$chaos)';
 }
 """
     spec_path = root / "lib/src/model/engine/engine_spec.dart"
@@ -121,7 +124,7 @@ final class MagicianSpec extends EngineSpec {
         "  if (spec is ExternalEngineSpec) return spec.engine.shortName;",
         "  if (spec is ExternalEngineSpec) return spec.engine.shortName;\n"
         "  if (spec is MagicianSpec) {\n"
-        "    if (spec.engineId == 'the-magician-v1.6.0') return 'Mag 1.6';\n"
+        "    if (spec.engineId == 'the-magician-v1.6.1') return 'Mag 1.6';\n"
         "    return spec.engineName;\n"
         "  }",
         "if (spec is MagicianSpec)",
@@ -146,8 +149,9 @@ final class MagicianSpec extends EngineSpec {
         "      if (mag.activeEngine.id == kMagicianDefaultEngine.id) {\n"
         "        return MagicianSpec(\n"
         "          engineId: kMagicianDefaultEngine.id,\n"
-        "          engineName: 'The Magician 1.6.0',\n"
+        "          engineName: 'The Magician 1.6.1',\n"
         "          hashMb: mag.clampedHashMb,\n"
+        "          chaos: mag.clampedChaos,\n"
         "        );\n"
         "      }\n"
         "      if (mag.activeEngine.id == kBuiltinLc0Engine.id) {\n"
@@ -189,10 +193,30 @@ final class MagicianSpec extends EngineSpec {
         "              leading: const Icon(Icons.memory),\n"
         "              title: const Text('Analysis Engine'),\n"
         "              subtitle: Text(\n"
-        "                '${magSelection.activeEngine.name} · Hash ${magSelection.clampedHashMb} MB',\n"
+        "                '${magSelection.activeEngine.name} · D${magSelection.clampedDepth} · Hash ${magSelection.clampedHashMb} MB · Chaos ${magSelection.clampedChaos}%',\n"
         "              ),\n"
         "              trailing: const Icon(Icons.chevron_right),\n"
         "              onTap: () => showMagicianEngineSelectorSheet(context, ref),\n"
+        "            ),\n"
+        "            SliderSettingsTile(\n"
+        "              title: const Text('Target Depth (Default 16)'),\n"
+        "              explanation: 'Preferred analysis depth (guarded by stop/movetime).',\n"
+        "              value: magSelection.clampedDepth.toDouble(),\n"
+        "              values: const [6, 8, 10, 12, 14, 16, 18, 20, 22, 24],\n"
+        "              labelBuilder: (value) => 'D${value.toInt()}',\n"
+        "              onChangeEnd: (value) => ref\n"
+        "                  .read(magicianSelectionProvider.notifier)\n"
+        "                  .setTargetDepth(value.toInt()),\n"
+        "            ),\n"
+        "            SliderSettingsTile(\n"
+        "              title: const Text('Chaos / Alien Bias'),\n"
+        "              explanation: 'Scales king-hunt & sacrificial initiative (0 = classic, 100 = max).',\n"
+        "              value: magSelection.clampedChaos.toDouble(),\n"
+        "              values: const [0, 10, 25, 40, 60, 80, 100],\n"
+        "              labelBuilder: (value) => '${value.toInt()}%',\n"
+        "              onChangeEnd: (value) => ref\n"
+        "                  .read(magicianSelectionProvider.notifier)\n"
+        "                  .setChaos(value.toInt()),\n"
         "            ),",
         "showMagicianEngineSelectorSheet(context, ref)",
     )
@@ -288,6 +312,108 @@ final class MagicianSpec extends EngineSpec {
         "      ],\n"
         "    );",
         "Decrease MultiPV lines",
+    )
+
+
+    # 9. analysis_board.dart: render #1, #2, #3... rank badges directly on MultiPV arrow targets.
+    board_path = root / "lib/src/view/analysis/analysis_board.dart"
+    replace_once(
+        board_path,
+        "    return BoardWidget(\n"
+        "      size: widget.boardSize,\n"
+        "      orientation: analysisState.pov,\n"
+        "      controller: ctrl,\n"
+        "      onMove: (move, {viaDragAndDrop}) => onUserMove(move),\n"
+        "      shapes: externalShapes,\n"
+        "      settings: boardPrefs\n"
+        "          .toBoardSettings(analysisState.variant, appBrightness: Theme.of(context).brightness)\n"
+        "          .copyWith(\n"
+        "            borderRadius: widget.boardRadius,\n"
+        "            boxShadow: widget.boardRadius != null ? boardShadows : const <BoxShadow>[],\n"
+        "            drawShape: DrawShapeOptions(\n"
+        "              enable: boardPrefs.enableShapeDrawings,\n"
+        "              newShapeColor: boardPrefs.shapeColor.color,\n"
+        "            ),\n"
+        "          ),\n"
+        "      annotations: boardAnnotations,\n"
+        "    );",
+        "    final board = BoardWidget(\n"
+        "      size: widget.boardSize,\n"
+        "      orientation: analysisState.pov,\n"
+        "      controller: ctrl,\n"
+        "      onMove: (move, {viaDragAndDrop}) => onUserMove(move),\n"
+        "      shapes: externalShapes,\n"
+        "      settings: boardPrefs\n"
+        "          .toBoardSettings(analysisState.variant, appBrightness: Theme.of(context).brightness)\n"
+        "          .copyWith(\n"
+        "            borderRadius: widget.boardRadius,\n"
+        "            boxShadow: widget.boardRadius != null ? boardShadows : const <BoxShadow>[],\n"
+        "            drawShape: DrawShapeOptions(\n"
+        "              enable: boardPrefs.enableShapeDrawings,\n"
+        "              newShapeColor: boardPrefs.shapeColor.color,\n"
+        "            ),\n"
+        "          ),\n"
+        "      annotations: boardAnnotations,\n"
+        "    );\n"
+        "    final enginePrefs = ref.watch(engineEvaluationPreferencesProvider);\n"
+        "    final localEval = ref.watch(\n"
+        "      engineEvaluationProvider(engineEvaluationFilters).select((v) => v.eval),\n"
+        "    );\n"
+        "    final rankedEval = pickBestClientEval(\n"
+        "      localEval: localEval,\n"
+        "      savedEval: currentNode.eval,\n"
+        "    );\n"
+        "    final showRanks = !hideBestMoveArrow &&\n"
+        "        analysisState.isEngineAvailable(enginePrefs) &&\n"
+        "        analysisPrefs.showBestMoveArrow &&\n"
+        "        position != null &&\n"
+        "        rankedEval != null &&\n"
+        "        rankedEval.position.fen == position.fen;\n"
+        "    if (!showRanks) return board;\n"
+        "    final sqSize = widget.boardSize / 8.0;\n"
+        "    const rankColors = <Color>[\n"
+        "      Color(0xE6003088),\n"
+        "      Color(0xE60F766E),\n"
+        "      Color(0xE6B45309),\n"
+        "    ];\n"
+        "    final badges = <Widget>[];\n"
+        "    final maxLines = math.max(1, enginePrefs.numEvalLines);\n"
+        "    final seenTargets = <Square>{};\n"
+        "    for (final (idx, bm) in rankedEval.bestMoves.take(maxLines).indexed) {\n"
+        "      final move = Move.parse(bm.move);\n"
+        "      if (move == null || !seenTargets.add(move.to)) continue;\n"
+        "      final file = move.to.file.value;\n"
+        "      final rank = move.to.rank.value;\n"
+        "      final col = analysisState.pov == Side.white ? file : 7 - file;\n"
+        "      final row = analysisState.pov == Side.white ? 7 - rank : rank;\n"
+        "      badges.add(\n"
+        "        Positioned(\n"
+        "          left: col * sqSize + 2,\n"
+        "          top: row * sqSize + 2,\n"
+        "          child: IgnorePointer(\n"
+        "            child: Container(\n"
+        "              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),\n"
+        "              decoration: BoxDecoration(\n"
+        "                color: rankColors[idx < rankColors.length ? idx : rankColors.length - 1],\n"
+        "                borderRadius: BorderRadius.circular(8),\n"
+        "                border: Border.all(color: Colors.white, width: 1),\n"
+        "              ),\n"
+        "              child: Text(\n"
+        "                '#${idx + 1}',\n"
+        "                style: const TextStyle(\n"
+        "                  color: Colors.white,\n"
+        "                  fontSize: 9,\n"
+        "                  fontWeight: FontWeight.w800,\n"
+        "                  height: 1.1,\n"
+        "                ),\n"
+        "              ),\n"
+        "            ),\n"
+        "          ),\n"
+        "        ),\n"
+        "      );\n"
+        "    }\n"
+        "    return Stack(children: [board, ...badges]);",
+        "#${idx + 1}",
     )
 
 

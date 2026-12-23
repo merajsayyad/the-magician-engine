@@ -27,9 +27,21 @@ class MagicianTransport {
   static const int kMagicianMinMultiPv = 1;
   static const int kMagicianMaxMultiPv = 5;
   static const int kMagicianDefaultMultiPv = 1;
+  static const int kMagicianMinChaos = 0;
+  static const int kMagicianMaxChaos = 100;
+  static const int kMagicianDefaultChaos = 25;
+  static const int kMagicianMinDepth = 6;
+  static const int kMagicianMaxDepth = 24;
+  static const int kMagicianDefaultDepth = 16;
 
   static int clampMultiPv(int value) =>
       value.clamp(kMagicianMinMultiPv, kMagicianMaxMultiPv);
+
+  static int clampChaos(int value) =>
+      value.clamp(kMagicianMinChaos, kMagicianMaxChaos);
+
+  static int clampDepth(int value) =>
+      value.clamp(kMagicianMinDepth, kMagicianMaxDepth);
 
   static const MethodChannel _methodChannel = MethodChannel(methodChannelName);
   static const EventChannel _eventChannel = EventChannel(eventChannelName);
@@ -50,18 +62,21 @@ class MagicianTransport {
 
   /// Starts the engine and resolves after strict `uci -> uciok -> setoption -> isready -> readyok`.
   static Future<MagicianTransport> connect({
-    String engineId = 'the-magician-v1.6.0',
+    String engineId = 'the-magician-v1.6.1',
     String? binaryPath,
     int hashSizeInMb = kMagicianDefaultHashMb,
     int multiPv = kMagicianDefaultMultiPv,
+    int chaos = kMagicianDefaultChaos,
   }) async {
     final clamped = clampHashMb(hashSizeInMb);
     final clampedMultiPv = clampMultiPv(multiPv);
+    final clampedChaos = clampChaos(chaos);
     final transport = MagicianTransport._(engineId, clamped);
     try {
       await _methodChannel.invokeMethod<String>('start', {
         'hashMb': clamped,
         'multiPv': clampedMultiPv,
+        'chaos': clampedChaos,
         if (binaryPath != null && binaryPath.isNotEmpty) 'binaryPath': binaryPath,
       });
       return transport;

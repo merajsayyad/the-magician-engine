@@ -15,12 +15,16 @@ class MagicianSelectionState {
   const MagicianSelectionState({
     this.activeEngine = kMagicianDefaultEngine,
     this.hashMb = MagicianTransport.kMagicianDefaultHashMb,
+    this.targetDepth = MagicianTransport.kMagicianDefaultDepth,
+    this.chaos = MagicianTransport.kMagicianDefaultChaos,
     this.installedEngines = const <OfficialEngineEntry>[],
     this.installedPaths = const <String, String>{},
   });
 
   final OfficialEngineEntry activeEngine;
   final int hashMb;
+  final int targetDepth;
+  final int chaos;
   final List<OfficialEngineEntry> installedEngines;
   final Map<String, String> installedPaths;
 
@@ -32,14 +36,21 @@ class MagicianSelectionState {
       ? MagicianTransport.clampHashMb(hashMb)
       : hashMb.clamp(activeEngine.minHashMb, activeEngine.maxHashMb);
 
+  int get clampedDepth => MagicianTransport.clampDepth(targetDepth);
+  int get clampedChaos => MagicianTransport.clampChaos(chaos);
+
   MagicianSelectionState copyWith({
     OfficialEngineEntry? activeEngine,
     int? hashMb,
+    int? targetDepth,
+    int? chaos,
     List<OfficialEngineEntry>? installedEngines,
     Map<String, String>? installedPaths,
   }) => MagicianSelectionState(
     activeEngine: activeEngine ?? this.activeEngine,
     hashMb: hashMb ?? this.hashMb,
+    targetDepth: targetDepth ?? this.targetDepth,
+    chaos: chaos ?? this.chaos,
     installedEngines: installedEngines ?? this.installedEngines,
     installedPaths: installedPaths ?? this.installedPaths,
   );
@@ -62,6 +73,14 @@ class MagicianSelectionController extends Notifier<MagicianSelectionState> {
         ? MagicianTransport.clampHashMb(hashMb)
         : hashMb.clamp(active.minHashMb, active.maxHashMb);
     state = state.copyWith(hashMb: clamped);
+  }
+
+  void setTargetDepth(int depth) {
+    state = state.copyWith(targetDepth: MagicianTransport.clampDepth(depth));
+  }
+
+  void setChaos(int chaos) {
+    state = state.copyWith(chaos: MagicianTransport.clampChaos(chaos));
   }
 
   void registerDownloadedEngine(

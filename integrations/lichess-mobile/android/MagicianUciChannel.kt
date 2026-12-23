@@ -59,8 +59,10 @@ class MagicianUciChannel(
                     .coerceIn(MIN_HASH_MB, MAX_HASH_MB)
                 val multiPv = (call.argument<Int>("multiPv") ?: DEFAULT_MULTI_PV)
                     .coerceIn(MIN_MULTI_PV, MAX_MULTI_PV)
+                val chaos = (call.argument<Int>("chaos") ?: DEFAULT_CHAOS)
+                    .coerceIn(MIN_CHAOS, MAX_CHAOS)
                 val customPath = call.argument<String>("binaryPath")
-                executor.execute { handleStart(customPath, hashMb, multiPv, result) }
+                executor.execute { handleStart(customPath, hashMb, multiPv, chaos, result) }
             }
             "send" -> {
                 val cmd = call.argument<String>("command")
@@ -81,7 +83,7 @@ class MagicianUciChannel(
         }
     }
 
-    private fun handleStart(customPath: String?, hashMb: Int, multiPv: Int, result: MethodChannel.Result) {
+    private fun handleStart(customPath: String?, hashMb: Int, multiPv: Int, chaos: Int, result: MethodChannel.Result) {
         terminateProcess()
 
         val binary = if (!customPath.isNullOrBlank()) {
@@ -116,6 +118,7 @@ class MagicianUciChannel(
 
             writer.write("setoption name Hash value $hashMb\n")
             writer.write("setoption name MultiPV value $multiPv\n")
+            writer.write("setoption name Chaos value $chaos\n")
             writer.write("isready\n")
             writer.flush()
             waitForToken(proc, reader, "readyok", HANDSHAKE_TIMEOUT_MS)
@@ -138,7 +141,7 @@ class MagicianUciChannel(
         timeoutMs: Long,
     ): String? {
         val deadline = System.currentTimeMillis() + timeoutMs
-        var idName = "The Magician 1.6.0"
+        var idName = "The Magician 1.6.1"
         while (System.currentTimeMillis() < deadline) {
             if (!reader.ready()) {
                 if (!proc.isAlive) {
@@ -248,6 +251,9 @@ class MagicianUciChannel(
         const val MIN_MULTI_PV = 1
         const val MAX_MULTI_PV = 5
         const val DEFAULT_MULTI_PV = 1
+        const val MIN_CHAOS = 0
+        const val MAX_CHAOS = 100
+        const val DEFAULT_CHAOS = 25
         const val HANDSHAKE_TIMEOUT_MS = 5000L
     }
 }

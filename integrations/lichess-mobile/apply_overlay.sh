@@ -55,9 +55,15 @@ fi
 
 # 4. Enable legacy jniLibs packaging in Gradle (modern AGP equivalent of extractNativeLibs="true").
 #    Do NOT set android:extractNativeLibs in AndroidManifest.xml because AGP rejects it in packageDebug.
+#    Also rename the installed Android application label to "Magician Chess".
 MANIFEST="${TARGET_DIR}/android/app/src/main/AndroidManifest.xml"
-if [[ -f "$MANIFEST" ]] && grep -q 'extractNativeLibs=' "$MANIFEST"; then
-  sed -i -E 's/[[:space:]]*android:extractNativeLibs="[^"]*"//g' "$MANIFEST"
+if [[ -f "$MANIFEST" ]]; then
+  if grep -q 'extractNativeLibs=' "$MANIFEST"; then
+    sed -i -E 's/[[:space:]]*android:extractNativeLibs="[^"]*"//g' "$MANIFEST"
+  fi
+  if grep -q 'android:label=' "$MANIFEST"; then
+    sed -i -E 's/android:label="[^"]*"/android:label="Magician Chess"/' "$MANIFEST"
+  fi
 fi
 
 GRADLE_KTS="${TARGET_DIR}/android/app/build.gradle.kts"

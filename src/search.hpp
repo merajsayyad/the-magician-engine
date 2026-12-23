@@ -24,6 +24,7 @@ struct SearchLimits {
     std::int64_t movetime_ms = 0; // 0 = no time limit
     int multi_pv = kDefaultMultiPV;
     int contempt_cp = kDefaultContemptCp;
+    int chaos = kDefaultChaos;
     std::atomic<bool>* stop = nullptr;
     TranspositionTable* tt = nullptr;
 };
@@ -159,6 +160,7 @@ public:
             static_cast<std::size_t>(requested_mpv), root_list.size()));
         root_color_ = pos.side_to_move();
         contempt_cp_ = std::clamp(limits.contempt_cp, kMinContemptCp, kMaxContemptCp);
+        chaos_ = std::clamp(limits.chaos, kMinChaos, kMaxChaos);
         std::vector<Move> prev_pv_moves;
         prev_pv_moves.reserve(static_cast<std::size_t>(num_pv));
 
@@ -315,12 +317,12 @@ private:
         }
 
         if (ply >= kMaxPly - 1) {
-            return evaluate(pos);
+            return evaluate(pos, chaos_);
         }
 
         const bool in_chk = pos.in_check(pos.side_to_move());
         if (!in_chk) {
-            const Score stand_pat = evaluate(pos);
+            const Score stand_pat = evaluate(pos, chaos_);
             if (stand_pat >= beta) {
                 return beta;
             }
@@ -375,8 +377,9 @@ private:
     }
 
     Score draw_score(Color us) const noexcept {
-        return (us == root_color_) ? static_cast<Score>(-contempt_cp_)
-                                   : static_cast<Score>(contempt_cp_);
+        const int effective_contempt = std::clamp(contempt_cp_ + (chaos_ / 5), -60, 60);
+        return (us == root_color_) ? static_cast<Score>(-effective_contempt)
+                                   : static_cast<Score>(effective_contempt);
     }
 
     bool is_excluded_root(Move m) const noexcept {
@@ -397,7 +400,7 @@ private:
         }
 
         if (ply >= kMaxPly - 1) {
-            return evaluate(pos);
+            return evaluate(pos, chaos_);
         }
 
         const Color us = pos.side_to_move();
@@ -540,6 +543,7 @@ private:
     bool use_deadline_ = false;
     Color root_color_ = Color::White;
     int contempt_cp_ = kDefaultContemptCp;
+    int chaos_ = kDefaultChaos;
     std::vector<Move> excluded_root_;
     SearchLimits limits_{};
     TranspositionTable* tt_ = nullptr;

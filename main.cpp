@@ -115,6 +115,12 @@ void handle_setoption(std::istringstream& iss,
             magician::kMinContemptCp,
             magician::kMaxContemptCp
         );
+    } else if (name == "Chaos") {
+        config.chaos = std::clamp(
+            requested,
+            magician::kMinChaos,
+            magician::kMaxChaos
+        );
     }
 }
 
@@ -189,6 +195,10 @@ void print_uci_id(std::mutex& io_mutex) {
               << magician::kDefaultContemptCp
               << " min " << magician::kMinContemptCp
               << " max " << magician::kMaxContemptCp << '\n'
+              << "option name Chaos type spin default "
+              << magician::kDefaultChaos
+              << " min " << magician::kMinChaos
+              << " max " << magician::kMaxChaos << '\n'
               << "uciok" << std::endl;
 }
 
@@ -244,6 +254,7 @@ void handle_go(std::istringstream& iss,
     limits.max_depth = magician::kDefaultTargetDepth;
     limits.multi_pv = std::clamp(config.multi_pv, magician::kMinMultiPV, magician::kMaxMultiPV);
     limits.contempt_cp = std::clamp(config.contempt_cp, magician::kMinContemptCp, magician::kMaxContemptCp);
+    limits.chaos = std::clamp(config.chaos, magician::kMinChaos, magician::kMaxChaos);
     bool has_depth = false;
     bool has_movetime = false;
     bool is_infinite = false;

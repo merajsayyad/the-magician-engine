@@ -367,21 +367,29 @@ inline int compute_phase(const Position& pos) noexcept {
     return std::clamp(phase, 0, kMaxPhase);
 }
 
-inline Score evaluate(const Position& pos) noexcept {
+inline Score evaluate(const Position& pos, int chaos = kDefaultChaos) noexcept {
     const Color us = pos.side_to_move();
     const Color them = ~us;
+    const int clamped_chaos = std::clamp(chaos, kMinChaos, kMaxChaos);
 
     const detail::SideEval mine = detail::evaluate_side(pos, us);
     const detail::SideEval theirs = detail::evaluate_side(pos, them);
 
     TaperedScore total = mine.score - theirs.score;
-    total += detail::king_attack_bonus(mine) - detail::king_attack_bonus(theirs);
+    TaperedScore king_atk = detail::king_attack_bonus(mine) - detail::king_attack_bonus(theirs);
+    // Controlled Chaos / Alien bias scales bounded king-hunt & initiative bonuses smoothly.
+    const int chaos_scale = 100 + (clamped_chaos * 35) / 100; // 1.00x .. 1.35x
+    king_atk.mg = std::clamp((king_atk.mg * chaos_scale) / 100,
+                             -kMaxKingAttackBonusMg, kMaxKingAttackBonusMg);
+    king_atk.eg = std::clamp((king_atk.eg * chaos_scale) / 100,
+                             -kMaxKingAttackBonusMg / 4, kMaxKingAttackBonusMg / 4);
+    total += king_atk;
 
     // Side-to-move tempo plus bounded attack-context initiative bonus.
     total += kTempoBonus;
     if (mine.king_attackers >= 2) {
-        total.mg += static_cast<Score>(
-            std::min(mine.king_attackers * 12, kMaxInitiativeBonusMg));
+        const int init_mg = (mine.king_attackers * 12 * chaos_scale) / 100;
+        total.mg += static_cast<Score>(std::min(init_mg, kMaxInitiativeBonusMg));
     }
 
     const int phase = compute_phase(pos);

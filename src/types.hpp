@@ -10,7 +10,7 @@ using Score = std::int32_t;
 
 inline constexpr std::string_view kEngineName = "The Magician";
 inline constexpr std::string_view kEngineAuthor = "The Magician Contributors";
-inline constexpr std::string_view kEngineVersion = "1.6.0";
+inline constexpr std::string_view kEngineVersion = "1.6.1";
 
 inline constexpr int kColorCount = 2;
 inline constexpr int kPieceTypeCount = 6;
@@ -35,6 +35,9 @@ inline constexpr int kDefaultContemptCp = 12;
 inline constexpr int kMinContemptCp = -50;
 inline constexpr int kMaxContemptCp = 50;
 inline constexpr int kDefaultTargetDepth = 16;
+inline constexpr int kDefaultChaos = 25;
+inline constexpr int kMinChaos = 0;
+inline constexpr int kMaxChaos = 100;
 
 constexpr Score mate_in(int ply) noexcept {
     return kScoreMate - static_cast<Score>(ply);
@@ -92,6 +95,7 @@ struct EngineConfig {
     int hash_mb = kDefaultHashMB;
     int multi_pv = kDefaultMultiPV;
     int contempt_cp = kDefaultContemptCp;
+    int chaos = kDefaultChaos;
 };
 
 } // namespace magician
