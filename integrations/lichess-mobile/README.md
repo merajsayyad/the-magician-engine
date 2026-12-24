@@ -39,3 +39,10 @@ When wiring directly into Lichess Mobile's Dart 3.x / Freezed engine layer:
 ## Zero-Secret & Clean-Room Guarantee
 - Zero PATs, API keys, or tokens anywhere in this overlay or CI workflow.
 - Zero proprietary/closed-source code or assets (compiled `.apks` files are never extracted or modified).
+
+## ABI & Install Compatibility Notes (Release Notes)
+- **`arm64-v8a` (`lichess-magician-arm64-debug-apk`):** Primary blocking build for Android phones/tablets and ARM-based Chromebooks.
+- **`x86_64` (`lichess-magician-x86_64-debug-apk`):** Non-blocking CI test build (`continue-on-error: true`) for Intel/AMD Chromebooks (ARCVM/Android container) and `x86_64` emulators.
+- **Universal ABI option (`build_magician_android.sh <dir> all`):** Compiles both `arm64-v8a` and `x86_64` binaries into `jniLibs/`. Separate per-ABI APKs are preferred over a universal APK for smaller downloads, and `MagicianUciChannel.kt` resolves `libmagician.so` per ABI via `context.applicationInfo.nativeLibraryDir`.
+- **Signature / uninstall caveats:** CI debug APKs are signed with ephemeral runner debug keys. Installing an APK from a different CI run—or switching between debug and future release-signed APKs—fails with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`; uninstall the existing app first (note: this clears local app data/settings).
+- **License boundary reminder:** The combined APK and overlay are **GPLv3**; the core C++20 engine remains **MIT**, offline, zero ML/NNUE, with `Hash` clamped **`1–32 MB` (default `16 MB`)**.
