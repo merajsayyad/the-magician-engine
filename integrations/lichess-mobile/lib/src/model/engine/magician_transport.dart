@@ -6,10 +6,12 @@ import 'package:lichess_mobile/src/model/engine/engine_failure.dart';
 import 'package:lichess_mobile/src/model/engine/engine_spec.dart';
 import 'package:lichess_mobile/src/model/engine/engine_transport.dart';
 
-/// Offline stdin/stdout UCI transport for The Magician Engine v1.5.0
+/// Offline stdin/stdout UCI transport for The Magician Engine v2.0.0
 /// (and optional downloaded official UCI engines) backed by [MagicianUciChannel].
 ///
 /// Strictly clamps Hash to [kMagicianMinHashMb, kMagicianMaxHashMb] (1..32 MB, default 16 MB).
+/// Enforces single-flight teardown, forwards Chaos & MultiPV on startup, and applies
+/// trailing throttling to high-frequency `info ` updates.
 class MagicianTransport {
   MagicianTransport._(this.engineId, this.hashSizeInMb) {
     _eventSub = _eventChannel.receiveBroadcastStream().listen(
@@ -33,6 +35,7 @@ class MagicianTransport {
   static const int kMagicianMinDepth = 6;
   static const int kMagicianMaxDepth = 24;
   static const int kMagicianDefaultDepth = 16;
+  static const Duration kInfoThrottleWindow = Duration(milliseconds: 60);
 
   static int clampMultiPv(int value) =>
       value.clamp(kMagicianMinMultiPv, kMagicianMaxMultiPv);
@@ -52,6 +55,10 @@ class MagicianTransport {
   final Completer<String?> _death = Completer<String?>();
   StreamSubscription<dynamic>? _eventSub;
   bool _disposing = false;
+  Future<void>? _disposeFuture;
+
+  Timer? _infoThrottleTimer;
+  String? _pendingInfoLine;
 
   Stream<String> get lines => _lines.stream;
   Future<String?> get death => _death.future;
@@ -62,7 +69,7 @@ class MagicianTransport {
 
   /// Starts the engine and resolves after strict `uci -> uciok -> setoption -> isready -> readyok`.
   static Future<MagicianTransport> connect({
-    String engineId = 'the-magician-v1.6.1',
+    String engineId = 'the-magician-v2.0.0',
     String? binaryPath,
     int hashSizeInMb = kMagicianDefaultHashMb,
     int multiPv = kMagicianDefaultMultiPv,
@@ -101,32 +108,84 @@ class MagicianTransport {
 
   Future<void> stop() => send('stop');
 
-  Future<void> dispose() async {
-    if (_disposing) return;
+  Future<void> dispose() {
+    if (_disposeFuture != null) return _disposeFuture!;
     _disposing = true;
-    await _eventSub?.cancel();
-    _eventSub = null;
-    try {
-      await _methodChannel.invokeMethod<void>('dispose');
-    } catch (_) {
-      // Ignore teardown errors during shutdown.
-    } finally {
-      _die(null);
-    }
+    _cancelInfoThrottle();
+    return _disposeFuture = () async {
+      await _eventSub?.cancel();
+      _eventSub = null;
+      try {
+        await _methodChannel.invokeMethod<void>('dispose');
+      } catch (_) {
+        // Ignore teardown errors during shutdown.
+      } finally {
+        _die(null);
+      }
+    }();
   }
 
   void _onEvent(dynamic event) {
     if (event is! String) return;
-    if (event == '__ENGINE_EXIT__') {
-      _die('UCI engine exited unexpectedly');
+    if (event.startsWith('__ENGINE_EXIT__')) {
+      _flushPendingInfo();
+      final detail = event.contains(':') ? event.split(':').last : 'unknown';
+      _die('UCI engine exited unexpectedly (reason=$detail)');
       return;
     }
+    if (event.startsWith('bestmove')) {
+      _flushPendingInfo();
+      _emitLine(event);
+      return;
+    }
+    if (event.startsWith('info ')) {
+      _emitInfoThrottled(event);
+      return;
+    }
+    _emitLine(event);
+  }
+
+  void _emitInfoThrottled(String line) {
+    if (_infoThrottleTimer == null) {
+      _emitLine(line);
+      _infoThrottleTimer = Timer(kInfoThrottleWindow, _onInfoThrottleDone);
+    } else {
+      _pendingInfoLine = line;
+    }
+  }
+
+  void _onInfoThrottleDone() {
+    _infoThrottleTimer = null;
+    final pending = _pendingInfoLine;
+    if (pending != null) {
+      _pendingInfoLine = null;
+      _emitLine(pending);
+      _infoThrottleTimer = Timer(kInfoThrottleWindow, _onInfoThrottleDone);
+    }
+  }
+
+  void _flushPendingInfo() {
+    final pending = _pendingInfoLine;
+    _cancelInfoThrottle();
+    if (pending != null) {
+      _emitLine(pending);
+    }
+  }
+
+  void _cancelInfoThrottle() {
+    _infoThrottleTimer?.cancel();
+    _infoThrottleTimer = null;
+    _pendingInfoLine = null;
+  }
+
+  void _emitLine(String line) {
     if (!_lines.isClosed) {
-      _lines.add(event);
+      _lines.add(line);
     }
   }
 
   void _die(String? reason) {
+    _cancelInfoThrottle();
     if (!_death.isCompleted) {
       _death.complete(reason);
     }
@@ -137,7 +196,7 @@ class MagicianTransport {
 }
 
 /// Adapts [MagicianTransport] to Lichess Mobile's native [EngineTransport] contract
-/// so [EngineFactory] and [PositionEvaluator] drive The Magician v1.5.0 directly.
+/// so [EngineFactory] and [PositionEvaluator] drive The Magician v2.0.0 directly.
 class MagicianEngineTransport implements EngineTransport {
   MagicianEngineTransport._(this.spec, this._inner) {
     _controller.onListen = _replayStartupLines;
@@ -189,6 +248,8 @@ class MagicianEngineTransport implements EngineTransport {
       engineId: spec.engineId,
       binaryPath: spec.binaryPath,
       hashSizeInMb: MagicianTransport.clampHashMb(spec.hashMb),
+      multiPv: MagicianTransport.clampMultiPv(spec.multiPv),
+      chaos: MagicianTransport.clampChaos(spec.chaos),
     );
     return MagicianEngineTransport._(spec, inner);
   }

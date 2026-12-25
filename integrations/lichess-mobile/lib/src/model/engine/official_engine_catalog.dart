@@ -45,11 +45,11 @@ class OfficialEngineEntry {
 
 /// Built-in default: ALWAYS pinned first and used as automatic fallback.
 const kMagicianDefaultEngine = OfficialEngineEntry(
-  id: 'the-magician-v1.6.1',
+  id: 'the-magician-v2.0.0',
   name: 'The Magician',
-  version: '1.6.1',
+  version: '2.0.0',
   isBuiltIn: true,
-  subtitle: 'Built-in · Controlled Chaos · Offline · Zero NNUE',
+  subtitle: 'Built-in · Endgame v2.0 · Offline · Zero NNUE',
   defaultHashMb: 16,
   minHashMb: 1,
   maxHashMb: 32,
@@ -313,7 +313,7 @@ Future<bool> _makeExecutable(File file) async {
 /// - Rejects any non-official or non-HTTPS URL.
 /// - Streams to a `.part` temp file and deletes it on cancel/error/SHA-256 mismatch.
 /// - Safely extracts `.tar` release archives and sets `chmod 0755` on the binary.
-/// - Reports `fellBackToMagician: true` on any failure so UI always keeps The Magician v1.5.0 active.
+/// - Reports `fellBackToMagician: true` on any failure so UI always keeps The Magician v2.0.0 active.
 class OfficialEngineDownloader {
   OfficialEngineDownloader({HttpClient? client}) : _client = client ?? HttpClient();
 
@@ -344,7 +344,7 @@ class OfficialEngineDownloader {
     final url = entry.downloadUrl;
     if (url == null || !isAllowedOfficialUrl(url)) {
       return const DownloadResult.failure(
-        'Blocked non-official download URL. Using The Magician v1.5.0 as fallback.',
+        'Blocked non-official download URL. Using The Magician v2.0.0 as fallback.',
       );
     }
 
@@ -360,7 +360,7 @@ class OfficialEngineDownloader {
       if (response.statusCode < 200 || response.statusCode >= 300) {
         await response.drain<void>();
         return DownloadResult.failure(
-          'Download failed (HTTP ${response.statusCode}). Using The Magician v1.5.0 as fallback.',
+          'Download failed (HTTP ${response.statusCode}). Using The Magician v2.0.0 as fallback.',
         );
       }
 
@@ -375,7 +375,7 @@ class OfficialEngineDownloader {
           sink = null;
           await _deleteIfExists(tempFile);
           return const DownloadResult.failure(
-            'Download cancelled. Using The Magician v1.5.0 as fallback.',
+            'Download cancelled. Using The Magician v2.0.0 as fallback.',
           );
         }
         out.add(chunk);
@@ -394,7 +394,7 @@ class OfficialEngineDownloader {
       if (received <= 0) {
         await _deleteIfExists(tempFile);
         return const DownloadResult.failure(
-          'Downloaded file was empty. Using The Magician v1.5.0 as fallback.',
+          'Downloaded file was empty. Using The Magician v2.0.0 as fallback.',
         );
       }
 
@@ -411,7 +411,7 @@ class OfficialEngineDownloader {
         if (digest.toString().toLowerCase() != expected) {
           await _deleteIfExists(tempFile);
           return const DownloadResult.failure(
-            'SHA-256 mismatch. File discarded. Using The Magician v1.5.0 as fallback.',
+            'SHA-256 mismatch. File discarded. Using The Magician v2.0.0 as fallback.',
           );
         }
         verified = true;
@@ -434,7 +434,7 @@ class OfficialEngineDownloader {
         if (!extracted) {
           await _deleteIfExists(extractedTemp);
           return const DownloadResult.failure(
-            'Archive did not contain a valid engine binary. Using The Magician v1.5.0 as fallback.',
+            'Archive did not contain a valid engine binary. Using The Magician v2.0.0 as fallback.',
           );
         }
         candidate = extractedTemp;
@@ -444,7 +444,7 @@ class OfficialEngineDownloader {
       if (!chmodOk) {
         await _deleteIfExists(candidate);
         return const DownloadResult.failure(
-          'Could not mark engine binary executable. Using The Magician v1.5.0 as fallback.',
+          'Could not mark engine binary executable. Using The Magician v2.0.0 as fallback.',
         );
       }
 
@@ -458,7 +458,7 @@ class OfficialEngineDownloader {
       await _deleteIfExists(tempFile);
       await _deleteIfExists(extractedTemp);
       return DownloadResult.failure(
-        'Download error ($e). Using The Magician v1.5.0 as fallback.',
+        'Download error ($e). Using The Magician v2.0.0 as fallback.',
       );
     }
   }

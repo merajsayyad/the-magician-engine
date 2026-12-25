@@ -15,6 +15,7 @@
 #include <string_view>
 #include <system_error>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -137,13 +138,16 @@ bool apply_uci_move(magician::Position& pos, std::string_view uci_move) {
     return false;
 }
 
-void handle_position(std::istringstream& iss, magician::Position& pos) {
+void handle_position(std::istringstream& iss,
+                     magician::Position& pos,
+                     std::vector<std::uint64_t>& history_keys) {
     std::string token;
     if (!(iss >> token)) {
         return;
     }
 
     magician::Position next;
+    std::vector<std::uint64_t> next_history;
     if (token == "startpos") {
         if (!next.set_fen(kStartposFen)) {
             return;
@@ -166,16 +170,20 @@ void handle_position(std::istringstream& iss, magician::Position& pos) {
         return;
     }
 
+    next_history.push_back(magician::zobrist::compute(next));
+
     if (token == "moves") {
         std::string move_str;
         while (iss >> move_str) {
             if (!apply_uci_move(next, move_str)) {
                 return;
             }
+            next_history.push_back(magician::zobrist::compute(next));
         }
     }
 
     pos = next;
+    history_keys = std::move(next_history);
 }
 
 void print_uci_id(std::mutex& io_mutex) {
@@ -243,6 +251,7 @@ std::int64_t allocate_clock_budget_ms(std::int64_t remaining_ms,
 
 void handle_go(std::istringstream& iss,
                const magician::Position& pos,
+               const std::vector<std::uint64_t>& history_keys,
                const magician::EngineConfig& config,
                magician::TranspositionTable& tt,
                std::atomic<bool>& stop_flag,
@@ -326,6 +335,7 @@ void handle_go(std::istringstream& iss,
     stop_flag.store(false, std::memory_order_relaxed);
     limits.stop = &stop_flag;
     limits.tt = &tt;
+    limits.repetition_history = history_keys;
 
     magician::Position search_pos = pos;
     worker = std::thread([search_pos, limits, &io_mutex]() mutable {
@@ -353,6 +363,8 @@ int main() {
     magician::TranspositionTable tt(config.hash_mb);
     magician::Position pos;
     pos.set_fen(kStartposFen);
+    std::vector<std::uint64_t> history_keys;
+    history_keys.push_back(magician::zobrist::compute(pos));
 
     std::atomic<bool> stop_flag{false};
     std::thread worker;
@@ -371,13 +383,19 @@ int main() {
         } else if (cmd == "isready") {
             std::lock_guard<std::mutex> lock(io_mutex);
             std::cout << "readyok" << std::endl;
+        } else if (cmd == "ucinewgame") {
+            stop_worker(stop_flag, worker);
+            tt.clear();
+            pos.set_fen(kStartposFen);
+            history_keys.clear();
+            history_keys.push_back(magician::zobrist::compute(pos));
         } else if (cmd == "setoption") {
             handle_setoption(iss, config, tt, stop_flag, worker);
         } else if (cmd == "position") {
             stop_worker(stop_flag, worker);
-            handle_position(iss, pos);
+            handle_position(iss, pos, history_keys);
         } else if (cmd == "go") {
-            handle_go(iss, pos, config, tt, stop_flag, worker, io_mutex);
+            handle_go(iss, pos, history_keys, config, tt, stop_flag, worker, io_mutex);
         } else if (cmd == "stop") {
             stop_worker(stop_flag, worker);
         } else if (cmd == "quit") {

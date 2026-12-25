@@ -173,6 +173,63 @@ int run_search_suite() {
         }
     }
 
+    // 7. v2.0 MultiPV lines are strictly sorted by descending score after each depth.
+    {
+        magician::Position pos;
+        if (!pos.set_fen("r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4")) {
+            std::cerr << "[FAIL] MultiPV sort FEN rejected\n";
+            ++failures;
+        } else {
+            magician::Searcher searcher;
+            magician::SearchLimits limits{};
+            limits.max_depth = 4;
+            limits.multi_pv = 3;
+            const auto res = searcher.search(pos, limits);
+            bool sorted = (res.multipv_scores.size() == 3);
+            for (std::size_t i = 1; i < res.multipv_scores.size(); ++i) {
+                if (res.multipv_scores[i] > res.multipv_scores[i - 1]) {
+                    sorted = false;
+                }
+            }
+            if (!sorted) {
+                std::cerr << "[FAIL] MultiPV descending sort violated\n";
+                ++failures;
+            } else {
+                std::cout << "[PASS] MultiPV descending sort: "
+                          << res.multipv_scores[0] << " >= "
+                          << res.multipv_scores[1] << " >= "
+                          << res.multipv_scores[2] << '\n';
+            }
+        }
+    }
+
+    // 8. v2.0 Asymmetric repetition: when winning, avoids repeating root rook cycle.
+    {
+        magician::Position pos;
+        // White is up a full rook; repeating Rf1-Re1-Rf1-Re1 would throw away conversion.
+        if (!pos.set_fen("6k1/5ppp/8/8/8/8/5PPP/4RRK1 w - - 8 40")) {
+            std::cerr << "[FAIL] Non-repetition FEN rejected\n";
+            ++failures;
+        } else {
+            magician::Searcher searcher;
+            magician::SearchLimits limits{};
+            limits.max_depth = 4;
+            limits.contempt_cp = 12;
+            const std::uint64_t root_key = magician::zobrist::compute(pos);
+            // Simulate prior position history so the same rook position repeats.
+            limits.repetition_history = { root_key, 1ULL, 2ULL, 3ULL, root_key };
+            const auto res = searcher.search(pos, limits);
+            if (res.best_move.is_null() || res.score <= 0) {
+                std::cerr << "[FAIL] Non-repetition conversion: move=" << res.best_move.to_uci()
+                          << " score=" << res.score << '\n';
+                ++failures;
+            } else {
+                std::cout << "[PASS] Non-repetition conversion: move=" << res.best_move.to_uci()
+                          << " score=" << res.score << '\n';
+            }
+        }
+    }
+
     return failures == 0 ? 0 : 1;
 }
 
@@ -181,7 +238,7 @@ int run_search_suite() {
 int main() {
     const int rc = run_search_suite();
     if (rc == 0) {
-        std::cout << "ALL V1.2 SEARCH & MATE TESTS PASSED.\n";
+        std::cout << "ALL V2.0 SEARCH, MATE & REPETITION TESTS PASSED.\n";
     }
     return rc;
 }

@@ -27,6 +27,7 @@ struct SearchLimits {
     int chaos = kDefaultChaos;
     std::atomic<bool>* stop = nullptr;
     TranspositionTable* tt = nullptr;
+    std::vector<std::uint64_t> repetition_history;
 };
 
 struct SearchInfo {
@@ -161,6 +162,15 @@ public:
         root_color_ = pos.side_to_move();
         contempt_cp_ = std::clamp(limits.contempt_cp, kMinContemptCp, kMaxContemptCp);
         chaos_ = std::clamp(limits.chaos, kMinChaos, kMaxChaos);
+        history_keys_.clear();
+        history_keys_.reserve(limits.repetition_history.size() + kMaxPly + 4);
+        for (const std::uint64_t h : limits.repetition_history) {
+            history_keys_.push_back(h);
+        }
+        const std::uint64_t root_key = zobrist::compute(pos);
+        if (history_keys_.empty() || history_keys_.back() != root_key) {
+            history_keys_.push_back(root_key);
+        }
         std::vector<Move> prev_pv_moves;
         prev_pv_moves.reserve(static_cast<std::size_t>(num_pv));
 
@@ -216,10 +226,33 @@ public:
             }
 
             if (!depth_pvs.empty()) {
-                result.multipv_pvs = depth_pvs;
-                result.multipv_scores = depth_scores;
+                // Re-sort MultiPV lines by descending score after each completed depth
+                // to prevent inverted rankings under LMR/TT instability.
+                std::vector<std::size_t> order(depth_pvs.size());
+                for (std::size_t k = 0; k < order.size(); ++k) {
+                    order[k] = k;
+                }
+                std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+                    return depth_scores[a] > depth_scores[b];
+                });
+
+                std::vector<std::vector<Move>> sorted_pvs;
+                std::vector<Score> sorted_scores;
+                sorted_pvs.reserve(order.size());
+                sorted_scores.reserve(order.size());
+                for (const std::size_t idx : order) {
+                    sorted_pvs.push_back(depth_pvs[idx]);
+                    sorted_scores.push_back(depth_scores[idx]);
+                }
+
+                result.multipv_pvs = sorted_pvs;
+                result.multipv_scores = sorted_scores;
+                result.best_move = sorted_pvs[0][0];
+                result.score = sorted_scores[0];
+                result.pv = sorted_pvs[0];
+                result.depth = depth;
                 prev_pv_moves.clear();
-                for (const auto& line : depth_pvs) {
+                for (const auto& line : sorted_pvs) {
                     if (!line.empty()) {
                         prev_pv_moves.push_back(line[0]);
                     }
@@ -382,6 +415,39 @@ private:
                                    : static_cast<Score>(effective_contempt);
     }
 
+    // Asymmetric repetition handling:
+    // - Penalize passive cycles when equal or active/better (root_eval >= -25).
+    // - Allow emergency repetition draws when clearly lost (root_eval <= -120).
+    Score repetition_score(const Position& pos, Color us) const noexcept {
+        const Score stm_eval = evaluate(pos, chaos_);
+        const Score root_eval = (us == root_color_) ? stm_eval : -stm_eval;
+        const int effective_contempt = std::clamp(contempt_cp_ + (chaos_ / 5), -60, 60);
+
+        Score root_draw = 0;
+        if (root_eval <= -120) {
+            root_draw = 10; // Emergency draw incentive when lost.
+        } else if (root_eval >= -25) {
+            root_draw = -static_cast<Score>(std::clamp(effective_contempt + 18, -90, 90));
+        } else {
+            root_draw = -static_cast<Score>(std::clamp(effective_contempt, -60, 60));
+        }
+        return (us == root_color_) ? root_draw : -root_draw;
+    }
+
+    bool is_repetition(std::uint64_t key, int halfmove_clock) const noexcept {
+        if (history_keys_.size() < 5 || halfmove_clock < 4) {
+            return false;
+        }
+        const std::size_t n = history_keys_.size();
+        const std::size_t max_back = std::min<std::size_t>(static_cast<std::size_t>(halfmove_clock), n - 1);
+        for (std::size_t back = 4; back <= max_back; back += 2) {
+            if (history_keys_[n - 1 - back] == key) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     bool is_excluded_root(Move m) const noexcept {
         for (const Move ex : excluded_root_) {
             if (ex == m) {
@@ -413,12 +479,16 @@ private:
         const bool is_pv = (beta - alpha > 1);
         const bool use_tt = (tt_ != nullptr) && !(ply == 0 && !excluded_root_.empty());
         Move tt_move = hint;
-        std::uint64_t key = 0;
+        const std::uint64_t key = zobrist::compute(pos);
 
         ++nodes_;
 
+        // Detect repetition on non-root nodes using asymmetric draw scoring.
+        if (ply > 0 && is_repetition(key, pos.halfmove_clock())) {
+            return repetition_score(pos, us);
+        }
+
         if (use_tt) {
-            key = zobrist::compute(pos);
             TTEntry tte{};
             if (tt_->probe(key, tte)) {
                 if (tt_move.is_null()) {
@@ -470,6 +540,7 @@ private:
         for (std::size_t i = 0; i < count; ++i) {
             const Move m = detail::pick_next(ordered, count, i);
             pos.make_move(m, st);
+            history_keys_.push_back(zobrist::compute(pos));
 
             const bool gives_check = pos.in_check(pos.side_to_move());
             const bool king_zone_capture = m.is_capture() && (square_bb(m.to()) & enemy_king_ring);
@@ -502,6 +573,7 @@ private:
             } else {
                 score = -negamax(pos, base_next_depth + ext, ply + 1, -beta, -alpha, ext_count + ext);
             }
+            history_keys_.pop_back();
             pos.unmake_move(m, st);
 
             if (stopped_) {
@@ -545,6 +617,7 @@ private:
     int contempt_cp_ = kDefaultContemptCp;
     int chaos_ = kDefaultChaos;
     std::vector<Move> excluded_root_;
+    std::vector<std::uint64_t> history_keys_;
     SearchLimits limits_{};
     TranspositionTable* tt_ = nullptr;
     std::chrono::steady_clock::time_point start_time_{};

@@ -57,7 +57,7 @@ jobs:
           flutter-version: "3.50.3"
           channel: stable
 
-      - name: Cross-compile unmodified The Magician v1.5.0 (arm64-v8a)
+      - name: Cross-compile unmodified The Magician v2.0.0 (arm64-v8a)
         run: |
           chmod +x magician/integrations/lichess-mobile/native/build_magician_android.sh
           chmod +x magician/integrations/lichess-mobile/apply_overlay.sh

@@ -71,9 +71,9 @@ int run_eval_suite() {
     // 3. Pawn-shield sensitivity in middlegame (intact > advanced > missing, equal material).
     {
         magician::Position intact, advanced, missing;
-        const bool ok = intact.set_fen("r3q1k1/5ppp/8/8/8/8/5PPP/R3Q1K1 w - - 0 1") &&
-                        advanced.set_fen("r3q1k1/5ppp/8/8/8/6P1/5P1P/R3Q1K1 w - - 0 1") &&
-                        missing.set_fen("r3q1k1/5ppp/8/8/8/P7/5P1P/R3Q1K1 w - - 0 1");
+        const bool ok = intact.set_fen("r3q1k1/p4ppp/8/8/8/8/P4PPP/R3Q1K1 w - - 0 1") &&
+                        advanced.set_fen("r3q1k1/p4ppp/8/8/8/6P1/P4P1P/R3Q1K1 w - - 0 1") &&
+                        missing.set_fen("r3q1k1/p4ppp/8/8/8/PP6/5P1P/R3Q1K1 w - - 0 1");
         const magician::Score si = magician::evaluate(intact);
         const magician::Score sa = magician::evaluate(advanced);
         const magician::Score sm = magician::evaluate(missing);
@@ -134,6 +134,56 @@ int run_eval_suite() {
               "Eval score clamp strictly below mate bounds");
     }
 
+    // 9. v2.0 Back-rank/luft non-linear penalty (boxed king vs. luft vs. R+Q battery on 2nd rank).
+    {
+        magician::Position with_luft, boxed_one_r, boxed_battery_2nd;
+        const bool ok =
+            with_luft.set_fen("6k1/5ppp/8/8/8/7P/r4PP1/4R1K1 w - - 0 1") &&
+            boxed_one_r.set_fen("6k1/5ppp/8/8/8/8/r4PPP/4R1K1 w - - 0 1") &&
+            boxed_battery_2nd.set_fen("6k1/5ppp/8/8/8/8/rq3PPP/6K1 w - - 0 1");
+        const magician::Score sl = magician::evaluate(with_luft);
+        const magician::Score sb = magician::evaluate(boxed_one_r);
+        const magician::Score sbat = magician::evaluate(boxed_battery_2nd);
+        check(ok && sl > sb && sb > sbat,
+              "v2.0 Back-rank/luft penalty (luft > boxed > boxed vs R+Q 2nd-rank battery)");
+    }
+
+    // 10. v2.0 Steep passed-pawn scaling (defender's rank 4 -> 3 -> 2).
+    {
+        magician::Position r4, r3, r2;
+        const bool ok =
+            r4.set_fen("6k1/8/8/8/3p4/8/8/R5K1 w - - 0 1") &&
+            r3.set_fen("6k1/8/8/8/8/3p4/8/R5K1 w - - 0 1") &&
+            r2.set_fen("6k1/8/8/8/8/8/3p4/R5K1 w - - 0 1");
+        const magician::Score s4 = magician::evaluate(r4);
+        const magician::Score s3 = magician::evaluate(r3);
+        const magician::Score s2 = magician::evaluate(r2);
+        const int d43 = s4 - s3;
+        const int d32 = s3 - s2;
+        check(ok && s4 > s3 && s3 > s2 && d32 > d43,
+              "v2.0 Steep enemy passed-pawn scaling (rank 4 -> 3 -> 2, accelerating)");
+    }
+
+    // 11. v2.0 Rook-behind-passed-pawn & king blockade sensitivity.
+    {
+        magician::Position no_rook_back, rook_back;
+        const bool ok =
+            no_rook_back.set_fen("7k/8/8/8/8/3p4/8/4r1K1 w - - 0 1") &&
+            rook_back.set_fen("3r3k/8/8/8/8/3p4/8/6K1 w - - 0 1");
+        check(ok && magician::evaluate(rook_back) < magician::evaluate(no_rook_back),
+              "v2.0 Enemy rook behind passed pawn increases danger");
+    }
+
+    // 12. v2.0 Rook/king coordination + two-weakness conversion bonus.
+    {
+        magician::Position passive_r, active_r_k;
+        const bool ok =
+            passive_r.set_fen("6k1/p4p1p/8/8/8/8/P4PPP/1R4K1 w - - 0 1") &&
+            active_r_k.set_fen("6k1/pR3p1p/8/8/4K3/8/P4PPP/8 w - - 0 1");
+        check(ok && magician::evaluate(active_r_k) > magician::evaluate(passive_r),
+              "v2.0 Rook+king coordination & two-weakness conversion bonus");
+    }
+
     return failures == 0 ? 0 : 1;
 }
 
@@ -142,7 +192,7 @@ int run_eval_suite() {
 int main() {
     const int rc = run_eval_suite();
     if (rc == 0) {
-        std::cout << "ALL V1.3 EVAL TESTS PASSED.\n";
+        std::cout << "ALL V2.0 EVAL TESTS PASSED.\n";
     }
     return rc;
 }

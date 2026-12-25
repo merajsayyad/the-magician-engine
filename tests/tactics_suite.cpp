@@ -77,6 +77,38 @@ int run_tactics_suite() {
         }
     };
 
+    // v2.0 Avoidance & Endgame Conversion Regression Checks.
+    // Note: Exact Irina-match PGN/FENs were not present in the repo; these are
+    // representative synthetic analogs for the described greedy-capture vs.
+    // back-rank/luft/rook-activity scenarios (28.Be3, 29.Bxd4, 30.Qc5 analogs).
+    struct AvoidanceCheck {
+        const char* name;
+        const char* fen;
+        int depth;
+        const char* forbidden_move; // must NOT be played
+    };
+
+    const std::vector<AvoidanceCheck> avoidances = {
+        {
+            "Avoidance: do not grab a-pawn when back-rank mate threatens",
+            "6k1/5ppp/8/8/8/P7/r4PPP/1Q2R1K1 b - - 0 1",
+            4,
+            "a2a3"
+        },
+        {
+            "Avoidance: do not play greedy capture leaving boxed king mated",
+            "3r2k1/5ppp/8/8/p7/8/5PPP/R5K1 w - - 0 1",
+            4,
+            "a1a4"
+        },
+        {
+            "Rook endgame conversion: do not repeat passive check/shuffle with passed pawn",
+            "6k1/8/8/8/3PK3/8/8/3R4 w - - 6 45",
+            4,
+            "d1a1"
+        }
+    };
+
     magician::TranspositionTable tt(magician::kDefaultHashMB);
     magician::Searcher searcher;
     int failures = 0;
@@ -114,6 +146,31 @@ int run_tactics_suite() {
         }
     }
 
+    for (const auto& av : avoidances) {
+        magician::Position pos;
+        if (!pos.set_fen(av.fen)) {
+            std::cerr << "[FAIL] " << av.name << ": invalid FEN\n";
+            ++failures;
+            continue;
+        }
+        tt.clear();
+        magician::SearchLimits lim{};
+        lim.max_depth = av.depth;
+        lim.tt = &tt;
+        const auto res = searcher.search(pos, lim);
+        const std::string got_move = res.best_move.to_uci();
+        if (got_move == av.forbidden_move) {
+            std::cerr << "[FAIL] " << av.name
+                      << ": played forbidden move=" << got_move
+                      << " score=" << res.score << '\n';
+            ++failures;
+        } else {
+            std::cout << "[PASS] " << av.name
+                      << ": avoided=" << av.forbidden_move
+                      << " chose=" << got_move << " score=" << res.score << '\n';
+        }
+    }
+
     return failures == 0 ? 0 : 1;
 }
 
@@ -122,7 +179,7 @@ int run_tactics_suite() {
 int main() {
     const int rc = run_tactics_suite();
     if (rc == 0) {
-        std::cout << "ALL V1.5 TACTICS & SHORTEST-MATE PUZZLES PASSED.\n";
+        std::cout << "ALL V2.0 TACTICS, AVOIDANCE & ENDGAME PUZZLES PASSED.\n";
     }
     return rc;
 }

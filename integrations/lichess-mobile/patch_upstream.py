@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Idempotently wires The Magician v1.5.0 & Engine Selector UI into lichess-org/mobile.
+"""Idempotently wires The Magician v2.0.0 & Engine Selector UI into lichess-org/mobile.
 
 Pinned upstream target: b10b320039d4501f7c63e20ce411860b96c3fa0a
 Core C++20 engine files remain strictly read-only.
@@ -50,7 +50,7 @@ def main() -> None:
     replace_once(
         root / "lib/src/model/engine/engine_slot.dart",
         "  /// An engine reached over HTTP through the Lichess engine broker.",
-        "  /// The Magician v1.6.1 or a downloaded official local UCI engine.\n"
+        "  /// The Magician v2.0.0 or a downloaded official local UCI engine.\n"
         "  magician,\n\n"
         "  /// An engine reached over HTTP through the Lichess engine broker.",
         "  magician,",
@@ -58,14 +58,15 @@ def main() -> None:
 
     # 2. engine_spec.dart: add MagicianSpec.
     magician_spec_code = """
-/// The Magician v1.5.0 (bundled `libmagician.so`) or a downloaded official local UCI binary.
+/// The Magician v2.0.0 (bundled `libmagician.so`) or a downloaded official local UCI binary.
 @immutable
 final class MagicianSpec extends EngineSpec {
   const MagicianSpec({
-    this.engineId = 'the-magician-v1.6.1',
-    this.engineName = 'The Magician 1.6.1',
+    this.engineId = 'the-magician-v2.0.0',
+    this.engineName = 'The Magician 2.0.0',
     this.binaryPath,
     this.hashMb = 16,
+    this.multiPv = 1,
     this.chaos = 25,
   });
 
@@ -73,6 +74,7 @@ final class MagicianSpec extends EngineSpec {
   final String engineName;
   final String? binaryPath;
   final int hashMb;
+  final int multiPv;
   final int chaos;
 
   @override
@@ -88,13 +90,14 @@ final class MagicianSpec extends EngineSpec {
           other.engineId == engineId &&
           other.binaryPath == binaryPath &&
           other.hashMb == hashMb &&
+          other.multiPv == multiPv &&
           other.chaos == chaos;
 
   @override
-  int get hashCode => Object.hash(engineId, binaryPath, hashMb, chaos);
+  int get hashCode => Object.hash(engineId, binaryPath, hashMb, multiPv, chaos);
 
   @override
-  String toString() => 'MagicianSpec($engineId, hash=${hashMb}MB, chaos=$chaos)';
+  String toString() => 'MagicianSpec($engineId, hash=${hashMb}MB, mpv=$multiPv, chaos=$chaos)';
 }
 """
     spec_path = root / "lib/src/model/engine/engine_spec.dart"
@@ -124,7 +127,7 @@ final class MagicianSpec extends EngineSpec {
         "  if (spec is ExternalEngineSpec) return spec.engine.shortName;",
         "  if (spec is ExternalEngineSpec) return spec.engine.shortName;\n"
         "  if (spec is MagicianSpec) {\n"
-        "    if (spec.engineId == 'the-magician-v1.6.1') return 'Mag 1.6';\n"
+        "    if (spec.engineId == 'the-magician-v2.0.0') return 'Mag 2.0';\n"
         "    return spec.engineName;\n"
         "  }",
         "if (spec is MagicianSpec)",
@@ -149,8 +152,9 @@ final class MagicianSpec extends EngineSpec {
         "      if (mag.activeEngine.id == kMagicianDefaultEngine.id) {\n"
         "        return MagicianSpec(\n"
         "          engineId: kMagicianDefaultEngine.id,\n"
-        "          engineName: 'The Magician 1.6.1',\n"
+        "          engineName: 'The Magician 2.0.0',\n"
         "          hashMb: mag.clampedHashMb,\n"
+        "          multiPv: ref.read(engineEvaluationPreferencesProvider).numEvalLines,\n"
         "          chaos: mag.clampedChaos,\n"
         "        );\n"
         "      }\n"
@@ -166,11 +170,22 @@ final class MagicianSpec extends EngineSpec {
         "          engineName: mag.activeEngine.name,\n"
         "          binaryPath: binPath,\n"
         "          hashMb: mag.clampedHashMb,\n"
+        "          multiPv: ref.read(engineEvaluationPreferencesProvider).numEvalLines,\n"
         "        );\n"
         "      }\n"
         "    }\n\n"
         "    switch (choice.flavor) {",
         "ref.read(magicianSelectionProvider)",
+    )
+    # 5b. position_evaluator.dart: honor manual Target Depth for The Magician instead of
+    # silently capping at depth 7-10 via stray movetime limits.
+    replace_once(
+        eval_path,
+        "      limit: SearchLimit.movetime(work.searchTime),",
+        "      limit: ref.read(magicianSelectionProvider).activeEngine.id == kMagicianDefaultEngine.id\n"
+        "          ? SearchLimit.depth(ref.read(magicianSelectionProvider).clampedDepth)\n"
+        "          : SearchLimit.movetime(work.searchTime),",
+        "SearchLimit.depth(ref.read(magicianSelectionProvider).clampedDepth)",
     )
 
     # 6. engine_settings_widget.dart: add Analysis Engine selector tile in Game Analysis Settings.
@@ -315,8 +330,42 @@ final class MagicianSpec extends EngineSpec {
     )
 
 
-    # 9. analysis_board.dart: render #1, #2, #3... rank badges directly on MultiPV arrow targets.
+    # 9b. analysis_board.dart: clear stale castling arrows on castling moves and Board Editor reloads.
     board_path = root / "lib/src/view/analysis/analysis_board.dart"
+    replace_once(
+        board_path,
+        "    if (prevFen != newFen) {\n"
+        "      controller.pendingPromotion = null;\n"
+        "      controller.updatePosition(gameData, resetPremove: true);\n"
+        "      final explosionSquares = next.explosionSquares;\n"
+        "      if (explosionSquares != null) {\n"
+        "        controller.triggerExplosion(explosionSquares.toSet());\n"
+        "      }\n"
+        "    } else {\n"
+        "      controller.updatePosition(gameData);\n"
+        "    }",
+        "    final isCastlingTransition = next.currentNode.sanMove?.isCastles == true;\n"
+        "    final isReloadOrChange = prevFen != newFen || prev?.lastMove != next.lastMove || isCastlingTransition;\n"
+        "    if (isReloadOrChange) {\n"
+        "      controller.pendingPromotion = null;\n"
+        "      controller.updatePosition(gameData, resetPremove: true);\n"
+        "      final explosionSquares = next.explosionSquares;\n"
+        "      if (explosionSquares != null) {\n"
+        "        controller.triggerExplosion(explosionSquares.toSet());\n"
+        "      }\n"
+        "    } else {\n"
+        "      controller.updatePosition(gameData);\n"
+        "    }",
+        "final isCastlingTransition =",
+    )
+    replace_once(
+        board_path,
+        "    if (eval.position.fen != currentPosition.fen) {",
+        "    if (eval.position.fen != currentPosition.fen || analysisState.currentNode.sanMove?.isCastles == true && localEval?.position.fen != currentPosition.fen) {",
+        "analysisState.currentNode.sanMove?.isCastles == true && localEval?.position.fen != currentPosition.fen",
+    )
+
+    # 9. analysis_board.dart: render #1, #2, #3... rank badges directly on MultiPV arrow targets.
     replace_once(
         board_path,
         "    return BoardWidget(\n"
