@@ -230,6 +230,38 @@ int run_search_suite() {
         }
     }
 
+    // 9. v2.0.1 LegacyDefense & VerifiedSacrifice toggle check.
+    {
+        magician::Position pos;
+        if (!pos.set_fen("6k1/5ppp/8/8/8/8/rq3PPP/6K1 w - - 0 1")) {
+            std::cerr << "[FAIL] Toggle check FEN rejected\n";
+            ++failures;
+        } else {
+            magician::Searcher searcher;
+            magician::SearchLimits lim_v201{};
+            lim_v201.max_depth = 3;
+            lim_v201.legacy_defense = false;
+            lim_v201.verified_sacrifice = true;
+            const auto r201 = searcher.search(pos, lim_v201);
+
+            magician::SearchLimits lim_v200{};
+            lim_v200.max_depth = 3;
+            lim_v200.legacy_defense = true;
+            lim_v200.verified_sacrifice = false;
+            const auto r200 = searcher.search(pos, lim_v200);
+
+            if (r201.best_move.is_null() || r200.best_move.is_null()) {
+                std::cerr << "[FAIL] Toggle check returned null move\n";
+                ++failures;
+            } else {
+                std::cout << "[PASS] v2.0.1/v2.0.0 toggle search: v2.0.1="
+                          << r201.best_move.to_uci() << "(" << r201.score
+                          << ") vs v2.0.0=" << r200.best_move.to_uci()
+                          << "(" << r200.score << ")\n";
+            }
+        }
+    }
+
     return failures == 0 ? 0 : 1;
 }
 
@@ -238,7 +270,7 @@ int run_search_suite() {
 int main() {
     const int rc = run_search_suite();
     if (rc == 0) {
-        std::cout << "ALL V2.0 SEARCH, MATE & REPETITION TESTS PASSED.\n";
+        std::cout << "ALL V2.0.1 SEARCH, MATE & REPETITION TESTS PASSED.\n";
     }
     return rc;
 }

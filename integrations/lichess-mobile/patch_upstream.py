@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Idempotently wires The Magician v2.0.0 & Engine Selector UI into lichess-org/mobile.
+"""Idempotently wires The Magician v2.0.1 & Dual-Engine Eval Bar into lichess-org/mobile.
 
 Pinned upstream target: b10b320039d4501f7c63e20ce411860b96c3fa0a
 Core C++20 engine files remain strictly read-only.
@@ -50,7 +50,7 @@ def main() -> None:
     replace_once(
         root / "lib/src/model/engine/engine_slot.dart",
         "  /// An engine reached over HTTP through the Lichess engine broker.",
-        "  /// The Magician v2.0.0 or a downloaded official local UCI engine.\n"
+        "  /// The Magician v2.0.1 or a downloaded official local UCI engine.\n"
         "  magician,\n\n"
         "  /// An engine reached over HTTP through the Lichess engine broker.",
         "  magician,",
@@ -58,12 +58,12 @@ def main() -> None:
 
     # 2. engine_spec.dart: add MagicianSpec.
     magician_spec_code = """
-/// The Magician v2.0.0 (bundled `libmagician.so`) or a downloaded official local UCI binary.
+/// The Magician v2.0.1 (bundled `libmagician.so`) or a downloaded official local UCI binary.
 @immutable
 final class MagicianSpec extends EngineSpec {
   const MagicianSpec({
-    this.engineId = 'the-magician-v2.0.0',
-    this.engineName = 'The Magician 2.0.0',
+    this.engineId = 'the-magician-v2.0.1',
+    this.engineName = 'The Magician 2.0.1',
     this.binaryPath,
     this.hashMb = 16,
     this.multiPv = 1,
@@ -127,7 +127,7 @@ final class MagicianSpec extends EngineSpec {
         "  if (spec is ExternalEngineSpec) return spec.engine.shortName;",
         "  if (spec is ExternalEngineSpec) return spec.engine.shortName;\n"
         "  if (spec is MagicianSpec) {\n"
-        "    if (spec.engineId == 'the-magician-v2.0.0') return 'Mag 2.0';\n"
+        "    if (spec.engineId == 'the-magician-v2.0.1' || spec.engineId == 'the-magician-v2.0.0') return 'Mag 2.0.1';\n"
         "    return spec.engineName;\n"
         "  }",
         "if (spec is MagicianSpec)",
@@ -152,7 +152,7 @@ final class MagicianSpec extends EngineSpec {
         "      if (mag.activeEngine.id == kMagicianDefaultEngine.id) {\n"
         "        return MagicianSpec(\n"
         "          engineId: kMagicianDefaultEngine.id,\n"
-        "          engineName: 'The Magician 2.0.0',\n"
+        "          engineName: 'The Magician 2.0.1',\n"
         "          hashMb: mag.clampedHashMb,\n"
         "          multiPv: ref.read(engineEvaluationPreferencesProvider).numEvalLines,\n"
         "          chaos: mag.clampedChaos,\n"
@@ -232,6 +232,16 @@ final class MagicianSpec extends EngineSpec {
         "              onChangeEnd: (value) => ref\n"
         "                  .read(magicianSelectionProvider.notifier)\n"
         "                  .setChaos(value.toInt()),\n"
+        "            ),\n"
+        "            SwitchSettingTile(\n"
+        "              title: const Text('Dual-Engine Eval Bar (Stockfish)'),\n"
+        "              subtitle: Text(\n"
+        "                'Magician drives PV lines; Stockfish drives Eval Bar only (1 thread, ${magSelection.clampedEvalBarHashMb} MB, ${magSelection.clampedEvalBarDebounceMs} ms debounce).',\n"
+        "              ),\n"
+        "              value: magSelection.dualEngineEvalBar,\n"
+        "              onChanged: (value) => ref\n"
+        "                  .read(magicianSelectionProvider.notifier)\n"
+        "                  .setDualEngineEvalBar(value),\n"
         "            ),",
         "showMagicianEngineSelectorSheet(context, ref)",
     )
@@ -361,7 +371,7 @@ final class MagicianSpec extends EngineSpec {
     replace_once(
         board_path,
         "    if (eval.position.fen != currentPosition.fen) {",
-        "    if (eval.position.fen != currentPosition.fen || analysisState.currentNode.sanMove?.isCastles == true && localEval?.position.fen != currentPosition.fen) {",
+        "    if (eval.position.fen != currentPosition.fen || (analysisState.currentNode.sanMove?.isCastles == true && localEval?.position.fen != currentPosition.fen)) {",
         "analysisState.currentNode.sanMove?.isCastles == true && localEval?.position.fen != currentPosition.fen",
     )
 
@@ -463,6 +473,37 @@ final class MagicianSpec extends EngineSpec {
         "    }\n"
         "    return Stack(children: [board, ...badges]);",
         "#${idx + 1}",
+    )
+
+    # 10. engine_gauge.dart: consume optional Dual-Engine Stockfish Eval Bar sidecar
+    #     while keeping The Magician strictly for primary analysis / MultiPV lines.
+    gauge_path = root / "lib/src/view/engine/engine_gauge.dart"
+    add_import(gauge_path, "import 'package:lichess_mobile/src/model/engine/magician_eval_bar_provider.dart';")
+    replace_once(
+        gauge_path,
+        "    final localEval = params.isLocalEngineAvailable\n"
+        "        ? ref.watch(engineEvaluationProvider(params.filters)).eval\n"
+        "        : null;\n"
+        "    final eval = pickBestEval(\n"
+        "      localEval: localEval,\n"
+        "      savedEval: params.savedEval,\n"
+        "      serverEval: params.serverEval,\n"
+        "    );",
+        "    final localEval = params.isLocalEngineAvailable\n"
+        "        ? ref.watch(engineEvaluationProvider(params.filters)).eval\n"
+        "        : null;\n"
+        "    final sidecarEnabled = ref.watch(\n"
+        "      evalBarSidecarConfigProvider.select((c) => c.enabled),\n"
+        "    );\n"
+        "    final sidecarEval = params.isLocalEngineAvailable && sidecarEnabled\n"
+        "        ? ref.watch(evalBarSidecarEvalProvider(params.position))\n"
+        "        : null;\n"
+        "    final eval = pickBestEval(\n"
+        "      localEval: sidecarEval ?? localEval,\n"
+        "      savedEval: params.savedEval,\n"
+        "      serverEval: params.serverEval,\n"
+        "    );",
+        "evalBarSidecarEvalProvider(params.position)",
     )
 
 

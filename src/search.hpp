@@ -25,6 +25,8 @@ struct SearchLimits {
     int multi_pv = kDefaultMultiPV;
     int contempt_cp = kDefaultContemptCp;
     int chaos = kDefaultChaos;
+    bool legacy_defense = false;
+    bool verified_sacrifice = true;
     std::atomic<bool>* stop = nullptr;
     TranspositionTable* tt = nullptr;
     std::vector<std::uint64_t> repetition_history;
@@ -162,6 +164,8 @@ public:
         root_color_ = pos.side_to_move();
         contempt_cp_ = std::clamp(limits.contempt_cp, kMinContemptCp, kMaxContemptCp);
         chaos_ = std::clamp(limits.chaos, kMinChaos, kMaxChaos);
+        legacy_defense_ = limits.legacy_defense;
+        verified_sacrifice_ = limits.verified_sacrifice;
         history_keys_.clear();
         history_keys_.reserve(limits.repetition_history.size() + kMaxPly + 4);
         for (const std::uint64_t h : limits.repetition_history) {
@@ -350,32 +354,29 @@ private:
         }
 
         if (ply >= kMaxPly - 1) {
-            return evaluate(pos, chaos_);
+            return evaluate(pos, chaos_, legacy_defense_, verified_sacrifice_, false);
         }
 
         const bool in_chk = pos.in_check(pos.side_to_move());
-        if (!in_chk) {
-            const Score stand_pat = evaluate(pos, chaos_);
-            if (stand_pat >= beta) {
-                return beta;
-            }
-            if (stand_pat > alpha) {
-                alpha = stand_pat;
-            }
-        }
-
         MoveList all_moves;
         generate_legal_moves(pos, all_moves);
         if (all_moves.empty()) {
             return in_chk ? mated_in(ply) : kScoreZero;
         }
 
+        // Verified Sacrifice Discipline: check whether forcing checks/captures exist
+        // in king zone when side to move is considering a leaf sacrifice.
+        bool tactical_verified = false;
         std::array<detail::ScoredMove, MoveList::kMaxMoves> tactical;
         std::size_t tactical_count = 0;
         StateInfo st{};
+        const Bitboard enemy_king_ring = detail::king_zone_bb(pos.king_square(~pos.side_to_move()));
 
         for (const Move m : all_moves) {
             if (in_chk || m.is_capture() || m.is_promotion()) {
+                if (m.is_capture() && (square_bb(m.to()) & enemy_king_ring)) {
+                    tactical_verified = true;
+                }
                 tactical[tactical_count++] = detail::ScoredMove{m, detail::mvv_lva_score(pos, m)};
             } else if (qdepth == 0) {
                 // Allow bounded forcing checks at the first qsearch ply.
@@ -383,8 +384,19 @@ private:
                 const bool gives_check = pos.in_check(pos.side_to_move());
                 pos.unmake_move(m, st);
                 if (gives_check) {
+                    tactical_verified = true;
                     tactical[tactical_count++] = detail::ScoredMove{m, 500000};
                 }
+            }
+        }
+
+        if (!in_chk) {
+            const Score stand_pat = evaluate(pos, chaos_, legacy_defense_, verified_sacrifice_, tactical_verified);
+            if (stand_pat >= beta) {
+                return beta;
+            }
+            if (stand_pat > alpha) {
+                alpha = stand_pat;
             }
         }
 
@@ -416,20 +428,31 @@ private:
     }
 
     // Asymmetric repetition handling:
-    // - Penalize passive cycles when equal or active/better (root_eval >= -25).
-    // - Allow emergency repetition draws when clearly lost (root_eval <= -120).
+    // - legacy_defense == true (v2.0.0 rollback): harsh +18 penalty (up to -90 cp).
+    // - legacy_defense == false (v2.0.1 restored Magician): milder +6 penalty (capped [-65, 65])
+    //   with emergency draw incentive when clearly worse (root_eval <= -95).
     Score repetition_score(const Position& pos, Color us) const noexcept {
-        const Score stm_eval = evaluate(pos, chaos_);
+        const Score stm_eval = evaluate(pos, chaos_, legacy_defense_, verified_sacrifice_, false);
         const Score root_eval = (us == root_color_) ? stm_eval : -stm_eval;
         const int effective_contempt = std::clamp(contempt_cp_ + (chaos_ / 5), -60, 60);
 
         Score root_draw = 0;
-        if (root_eval <= -120) {
-            root_draw = 10; // Emergency draw incentive when lost.
-        } else if (root_eval >= -25) {
-            root_draw = -static_cast<Score>(std::clamp(effective_contempt + 18, -90, 90));
+        if (legacy_defense_) {
+            if (root_eval <= -120) {
+                root_draw = 10;
+            } else if (root_eval >= -25) {
+                root_draw = -static_cast<Score>(std::clamp(effective_contempt + 18, -90, 90));
+            } else {
+                root_draw = -static_cast<Score>(std::clamp(effective_contempt, -60, 60));
+            }
         } else {
-            root_draw = -static_cast<Score>(std::clamp(effective_contempt, -60, 60));
+            if (root_eval <= -95) {
+                root_draw = 0; // Neutral emergency draw when clearly worse.
+            } else if (root_eval >= 0) {
+                root_draw = -static_cast<Score>(std::clamp(effective_contempt + 6, -65, 65));
+            } else {
+                root_draw = -static_cast<Score>(std::clamp(effective_contempt / 2, -30, 30));
+            }
         }
         return (us == root_color_) ? root_draw : -root_draw;
     }
@@ -466,7 +489,7 @@ private:
         }
 
         if (ply >= kMaxPly - 1) {
-            return evaluate(pos, chaos_);
+            return evaluate(pos, chaos_, legacy_defense_, verified_sacrifice_, false);
         }
 
         const Color us = pos.side_to_move();
@@ -616,6 +639,8 @@ private:
     Color root_color_ = Color::White;
     int contempt_cp_ = kDefaultContemptCp;
     int chaos_ = kDefaultChaos;
+    bool legacy_defense_ = false;
+    bool verified_sacrifice_ = true;
     std::vector<Move> excluded_root_;
     std::vector<std::uint64_t> history_keys_;
     SearchLimits limits_{};

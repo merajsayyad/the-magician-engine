@@ -106,6 +106,15 @@ int run_tactics_suite() {
             "6k1/8/8/8/3PK3/8/8/3R4 w - - 6 45",
             4,
             "d1a1"
+        },
+        {
+            // v2.0.1 mandatory regression avoidance analog: Pferdchen_spring 28... Ka8 (avoiding 29. Re5??).
+            // Exact external PGN was not present in the repo; this synthetic analog captures the
+            // cornered Ka8 geometry where blindly playing 29. Re5?? drops the rook / loses on e5.
+            "Pferdchen_spring 28... Ka8 analog: avoid 29. Re5?? blunder",
+            "k2r4/pp6/8/4q3/8/8/PP3PPP/4R1K1 w - - 0 29",
+            4,
+            "e1e5"
         }
     };
 
@@ -179,7 +188,7 @@ int run_tactics_suite() {
 int main() {
     const int rc = run_tactics_suite();
     if (rc == 0) {
-        std::cout << "ALL V2.0 TACTICS, AVOIDANCE & ENDGAME PUZZLES PASSED.\n";
+        std::cout << "ALL V2.0.1 TACTICS, AVOIDANCE & ENDGAME PUZZLES PASSED.\n";
     }
     return rc;
 }

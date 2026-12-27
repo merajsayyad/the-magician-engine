@@ -184,6 +184,23 @@ int run_eval_suite() {
               "v2.0 Rook+king coordination & two-weakness conversion bonus");
     }
 
+    // 13. v2.0.1 Verified Sacrifice Discipline & LegacyDefense rollback toggle.
+    {
+        magician::Position blind_sac, boxed;
+        // White down an exchange (~180 cp: Q+N vs Q+R) with Q+N near Black king.
+        const bool ok =
+            blind_sac.set_fen("r5k1/3q1ppp/8/6N1/8/6Q1/5PPP/6K1 w - - 0 1") &&
+            boxed.set_fen("6k1/5ppp/8/8/8/8/rq3PPP/6K1 w - - 0 1");
+        const magician::Score s_unverified = magician::evaluate(blind_sac, 25, false, true, false);
+        const magician::Score s_verified   = magician::evaluate(blind_sac, 25, false, true, true);
+        const magician::Score s_v201_def   = magician::evaluate(boxed, 25, false, true, false);
+        const magician::Score s_v200_def   = magician::evaluate(boxed, 25, true, false, false);
+        check(ok && s_verified > s_unverified,
+              "v2.0.1 Verified Sacrifice Discipline (verified attack > unverified material dump)");
+        check(ok && s_v201_def > s_v200_def,
+              "v2.0.1 LegacyDefense rollback toggle (v2.0.1 milder than v2.0.0 penalty)");
+    }
+
     return failures == 0 ? 0 : 1;
 }
 
@@ -192,7 +209,7 @@ int run_eval_suite() {
 int main() {
     const int rc = run_eval_suite();
     if (rc == 0) {
-        std::cout << "ALL V2.0 EVAL TESTS PASSED.\n";
+        std::cout << "ALL V2.0.1 EVAL TESTS PASSED.\n";
     }
     return rc;
 }

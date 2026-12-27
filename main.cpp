@@ -91,6 +91,24 @@ void handle_setoption(std::istringstream& iss,
         return;
     }
 
+    if (name == "LegacyDefense" || name == "VerifiedSacrifice") {
+        bool flag = false;
+        if (value_str == "true" || value_str == "1") {
+            flag = true;
+        } else if (value_str == "false" || value_str == "0") {
+            flag = false;
+        } else {
+            return;
+        }
+        stop_worker(stop_flag, worker);
+        if (name == "LegacyDefense") {
+            config.legacy_defense = flag;
+        } else {
+            config.verified_sacrifice = flag;
+        }
+        return;
+    }
+
     int requested = 0;
     if (!parse_strict_int(value_str, requested)) {
         return;
@@ -140,7 +158,9 @@ bool apply_uci_move(magician::Position& pos, std::string_view uci_move) {
 
 void handle_position(std::istringstream& iss,
                      magician::Position& pos,
-                     std::vector<std::uint64_t>& history_keys) {
+                     std::vector<std::uint64_t>& history_keys,
+                     std::uint64_t& last_root_key,
+                     magician::TranspositionTable& tt) {
     std::string token;
     if (!(iss >> token)) {
         return;
@@ -170,7 +190,13 @@ void handle_position(std::istringstream& iss,
         return;
     }
 
-    next_history.push_back(magician::zobrist::compute(next));
+    const std::uint64_t root_key = magician::zobrist::compute(next);
+    if (root_key != last_root_key) {
+        // Clean stale TT entries when jumping to a distinct/unique root FEN.
+        tt.clear();
+        last_root_key = root_key;
+    }
+    next_history.push_back(root_key);
 
     if (token == "moves") {
         std::string move_str;
@@ -207,6 +233,8 @@ void print_uci_id(std::mutex& io_mutex) {
               << magician::kDefaultChaos
               << " min " << magician::kMinChaos
               << " max " << magician::kMaxChaos << '\n'
+              << "option name LegacyDefense type check default false\n"
+              << "option name VerifiedSacrifice type check default true\n"
               << "uciok" << std::endl;
 }
 
@@ -264,6 +292,8 @@ void handle_go(std::istringstream& iss,
     limits.multi_pv = std::clamp(config.multi_pv, magician::kMinMultiPV, magician::kMaxMultiPV);
     limits.contempt_cp = std::clamp(config.contempt_cp, magician::kMinContemptCp, magician::kMaxContemptCp);
     limits.chaos = std::clamp(config.chaos, magician::kMinChaos, magician::kMaxChaos);
+    limits.legacy_defense = config.legacy_defense;
+    limits.verified_sacrifice = config.verified_sacrifice;
     bool has_depth = false;
     bool has_movetime = false;
     bool is_infinite = false;
@@ -364,7 +394,8 @@ int main() {
     magician::Position pos;
     pos.set_fen(kStartposFen);
     std::vector<std::uint64_t> history_keys;
-    history_keys.push_back(magician::zobrist::compute(pos));
+    std::uint64_t last_root_key = magician::zobrist::compute(pos);
+    history_keys.push_back(last_root_key);
 
     std::atomic<bool> stop_flag{false};
     std::thread worker;
@@ -388,12 +419,13 @@ int main() {
             tt.clear();
             pos.set_fen(kStartposFen);
             history_keys.clear();
-            history_keys.push_back(magician::zobrist::compute(pos));
+            last_root_key = magician::zobrist::compute(pos);
+            history_keys.push_back(last_root_key);
         } else if (cmd == "setoption") {
             handle_setoption(iss, config, tt, stop_flag, worker);
         } else if (cmd == "position") {
             stop_worker(stop_flag, worker);
-            handle_position(iss, pos, history_keys);
+            handle_position(iss, pos, history_keys, last_root_key, tt);
         } else if (cmd == "go") {
             handle_go(iss, pos, history_keys, config, tt, stop_flag, worker, io_mutex);
         } else if (cmd == "stop") {

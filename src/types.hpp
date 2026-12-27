@@ -10,7 +10,7 @@ using Score = std::int32_t;
 
 inline constexpr std::string_view kEngineName = "The Magician";
 inline constexpr std::string_view kEngineAuthor = "The Magician Contributors";
-inline constexpr std::string_view kEngineVersion = "2.0.0";
+inline constexpr std::string_view kEngineVersion = "2.0.1";
 
 inline constexpr int kColorCount = 2;
 inline constexpr int kPieceTypeCount = 6;
@@ -96,6 +96,8 @@ struct EngineConfig {
     int multi_pv = kDefaultMultiPV;
     int contempt_cp = kDefaultContemptCp;
     int chaos = kDefaultChaos;
+    bool legacy_defense = false;
+    bool verified_sacrifice = true;
 };
 
 } // namespace magician

@@ -9,7 +9,7 @@ import 'package:path_provider/path_provider.dart';
 
 /// Immutable state for the active local analysis engine selection.
 ///
-/// Defaults strictly to [kMagicianDefaultEngine] (The Magician v1.5.0,
+/// Defaults strictly to [kMagicianDefaultEngine] (The Magician v2.0.1,
 /// bundled `libmagician.so`, Hash clamped `1–32 MB`, default `16 MB`).
 class MagicianSelectionState {
   const MagicianSelectionState({
@@ -17,6 +17,10 @@ class MagicianSelectionState {
     this.hashMb = MagicianTransport.kMagicianDefaultHashMb,
     this.targetDepth = MagicianTransport.kMagicianDefaultDepth,
     this.chaos = MagicianTransport.kMagicianDefaultChaos,
+    this.dualEngineEvalBar = false,
+    this.evalBarDebounceMs = 300,
+    this.evalBarMaxThreads = 1,
+    this.evalBarMaxHashMb = 16,
     this.installedEngines = const <OfficialEngineEntry>[],
     this.installedPaths = const <String, String>{},
   });
@@ -25,6 +29,16 @@ class MagicianSelectionState {
   final int hashMb;
   final int targetDepth;
   final int chaos;
+
+  /// Dual-Engine Analysis Split (v2.0.1):
+  /// When true, The Magician remains the primary MultiPV move/arrow engine while
+  /// lightweight built-in Stockfish drives ONLY the Evaluation Bar with tight
+  /// mobile caps (1 thread, <= 16 MB Hash, debounced requests).
+  final bool dualEngineEvalBar;
+  final int evalBarDebounceMs;
+  final int evalBarMaxThreads;
+  final int evalBarMaxHashMb;
+
   final List<OfficialEngineEntry> installedEngines;
   final Map<String, String> installedPaths;
 
@@ -38,12 +52,19 @@ class MagicianSelectionState {
 
   int get clampedDepth => MagicianTransport.clampDepth(targetDepth);
   int get clampedChaos => MagicianTransport.clampChaos(chaos);
+  int get clampedEvalBarHashMb => evalBarMaxHashMb.clamp(1, 16);
+  int get clampedEvalBarThreads => evalBarMaxThreads.clamp(1, 2);
+  int get clampedEvalBarDebounceMs => evalBarDebounceMs.clamp(150, 1000);
 
   MagicianSelectionState copyWith({
     OfficialEngineEntry? activeEngine,
     int? hashMb,
     int? targetDepth,
     int? chaos,
+    bool? dualEngineEvalBar,
+    int? evalBarDebounceMs,
+    int? evalBarMaxThreads,
+    int? evalBarMaxHashMb,
     List<OfficialEngineEntry>? installedEngines,
     Map<String, String>? installedPaths,
   }) => MagicianSelectionState(
@@ -51,6 +72,10 @@ class MagicianSelectionState {
     hashMb: hashMb ?? this.hashMb,
     targetDepth: targetDepth ?? this.targetDepth,
     chaos: chaos ?? this.chaos,
+    dualEngineEvalBar: dualEngineEvalBar ?? this.dualEngineEvalBar,
+    evalBarDebounceMs: evalBarDebounceMs ?? this.evalBarDebounceMs,
+    evalBarMaxThreads: evalBarMaxThreads ?? this.evalBarMaxThreads,
+    evalBarMaxHashMb: evalBarMaxHashMb ?? this.evalBarMaxHashMb,
     installedEngines: installedEngines ?? this.installedEngines,
     installedPaths: installedPaths ?? this.installedPaths,
   );
@@ -81,6 +106,14 @@ class MagicianSelectionController extends Notifier<MagicianSelectionState> {
 
   void setChaos(int chaos) {
     state = state.copyWith(chaos: MagicianTransport.clampChaos(chaos));
+  }
+
+  void setDualEngineEvalBar(bool enabled) {
+    state = state.copyWith(dualEngineEvalBar: enabled);
+  }
+
+  void setEvalBarDebounceMs(int debounceMs) {
+    state = state.copyWith(evalBarDebounceMs: debounceMs.clamp(150, 1000));
   }
 
   void registerDownloadedEngine(

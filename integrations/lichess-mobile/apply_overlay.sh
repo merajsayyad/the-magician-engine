@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Idempotently applies The Magician v1.5.0 GPLv3 integration overlay
+# Idempotently applies The Magician v2.0.1 GPLv3 integration overlay
 # onto a checkout of https://github.com/lichess-org/mobile.
 #
 # Usage:
@@ -31,11 +31,12 @@ mkdir -p "${TARGET_DIR}/lib/src/view/engine"
 cp "${OVERLAY_DIR}/lib/src/model/engine/magician_transport.dart" \
    "${OVERLAY_DIR}/lib/src/model/engine/official_engine_catalog.dart" \
    "${OVERLAY_DIR}/lib/src/model/engine/magician_selection_provider.dart" \
+   "${OVERLAY_DIR}/lib/src/model/engine/magician_eval_bar_provider.dart" \
    "${TARGET_DIR}/lib/src/model/engine/"
 cp "${OVERLAY_DIR}/lib/src/view/engine/magician_engine_selector.dart" \
    "${TARGET_DIR}/lib/src/view/engine/"
 
-# 2b. Wire The Magician v1.5.0 & Engine Selector UI into upstream Lichess Mobile screens.
+# 2b. Wire The Magician v2.0.1 & Dual-Engine Eval Bar UI into upstream Lichess Mobile screens.
 python3 "${OVERLAY_DIR}/patch_upstream.py" "${TARGET_DIR}"
 
 # 3. Copy full GPLv3 text, overlay boundary notice, and root MIT engine license.
@@ -142,4 +143,4 @@ else
   echo "NOTE: MainActivity.kt not found; wire MagicianUciChannel(this, flutterEngine.dartExecutor.binaryMessenger) in configureFlutterEngine()."
 fi
 
-echo "Applied The Magician v1.5.0 overlay to ${TARGET_DIR}"
+echo "Applied The Magician v2.0.1 overlay to ${TARGET_DIR}"

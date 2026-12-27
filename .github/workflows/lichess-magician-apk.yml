@@ -57,7 +57,7 @@ jobs:
           flutter-version: "3.50.3"
           channel: stable
 
-      - name: Cross-compile unmodified The Magician v2.0.0 (arm64-v8a)
+      - name: Cross-compile unmodified The Magician v2.0.1 (arm64-v8a)
         run: |
           chmod +x magician/integrations/lichess-mobile/native/build_magician_android.sh
           chmod +x magician/integrations/lichess-mobile/apply_overlay.sh
@@ -78,6 +78,7 @@ jobs:
           flutter analyze --no-fatal-infos \
             lib/src/model/engine/magician_transport.dart \
             lib/src/model/engine/magician_selection_provider.dart \
+            lib/src/model/engine/magician_eval_bar_provider.dart \
             lib/src/model/engine/official_engine_catalog.dart \
             lib/src/view/engine/magician_engine_selector.dart
           dart run build_runner build --delete-conflicting-outputs

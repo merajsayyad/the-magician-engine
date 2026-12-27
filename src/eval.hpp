@@ -310,7 +310,7 @@ inline Bitboard passed_pawn_mask(Color c, Square s) noexcept {
     return mask;
 }
 
-inline int evaluate_back_rank_and_luft(const Position& pos, Color c) noexcept {
+inline int evaluate_back_rank_and_luft(const Position& pos, Color c, bool legacy_defense = false) noexcept {
     const Square ksq = pos.king_square(c);
     if (ksq == Square::None) {
         return 0;
@@ -363,18 +363,37 @@ inline int evaluate_back_rank_and_luft(const Position& pos, Color c) noexcept {
     const bool has_back_defender = (my_rq & back_rank_bb) != 0ULL;
     const bool under_pressure = enemy_on_second || enemy_on_back || !has_back_defender;
 
-    int penalty = under_pressure ? 10 : 4;
-    if (heavy_count >= 2 && under_pressure) {
-        penalty += 14;
-    }
-    if (enemy_on_second) {
-        penalty += 16;
-    }
-    if (enemy_on_back) {
-        penalty += 22;
-    }
-    if (!has_back_defender) {
-        penalty += (heavy_count >= 2 ? 18 : 10);
+    int penalty = 0;
+    if (legacy_defense) {
+        // v2.0.0 rollback profile (harsher defensive penalty).
+        penalty = under_pressure ? 10 : 4;
+        if (heavy_count >= 2 && under_pressure) {
+            penalty += 14;
+        }
+        if (enemy_on_second) {
+            penalty += 16;
+        }
+        if (enemy_on_back) {
+            penalty += 22;
+        }
+        if (!has_back_defender) {
+            penalty += (heavy_count >= 2 ? 18 : 10);
+        }
+    } else {
+        // v2.0.1 restored Magician profile: only penalize meaningfully under active threat.
+        penalty = under_pressure ? 4 : 0;
+        if (heavy_count >= 2 && under_pressure) {
+            penalty += 8;
+        }
+        if (enemy_on_second) {
+            penalty += 10;
+        }
+        if (enemy_on_back) {
+            penalty += 14;
+        }
+        if (!has_back_defender && (enemy_on_second || enemy_on_back)) {
+            penalty += (heavy_count >= 2 ? 10 : 6);
+        }
     }
 
     return -penalty;
@@ -382,6 +401,7 @@ inline int evaluate_back_rank_and_luft(const Position& pos, Color c) noexcept {
 
 struct SideEval {
     TaperedScore score{};
+    int raw_material_mg = 0;
     int king_attackers = 0;
     int king_attack_units = 0;
     int passed_count = 0;
@@ -392,7 +412,7 @@ struct SideEval {
     bool has_flank_weakness = false;
 };
 
-inline SideEval evaluate_side(const Position& pos, Color c) noexcept {
+inline SideEval evaluate_side(const Position& pos, Color c, bool legacy_defense = false) noexcept {
     const Color them = ~c;
     const Bitboard us_occ = pos.occupancy(c);
     const Bitboard all_occ = pos.occupancy();
@@ -418,6 +438,7 @@ inline SideEval evaluate_side(const Position& pos, Color c) noexcept {
             const Square s = pop_lsb(bb);
             const int pidx = pst_index(c, s);
 
+            out.raw_material_mg += kMaterialValue[pt].mg;
             out.score.mg += kMaterialValue[pt].mg + kPstMg[pt][pidx];
             out.score.eg += kMaterialValue[pt].eg + kPstEg[pt][pidx];
 
@@ -544,7 +565,7 @@ inline SideEval evaluate_side(const Position& pos, Color c) noexcept {
 
     // Pawn shield and non-linear back-rank/luft penalty apply mainly in the middlegame.
     out.score.mg += static_cast<Score>(evaluate_pawn_shield(pos, c));
-    const int luft_pen = evaluate_back_rank_and_luft(pos, c);
+    const int luft_pen = evaluate_back_rank_and_luft(pos, c, legacy_defense);
     out.score.mg += static_cast<Score>(luft_pen);
     out.score.eg += static_cast<Score>(luft_pen / 2);
 
@@ -573,24 +594,31 @@ inline int compute_phase(const Position& pos) noexcept {
     return std::clamp(phase, 0, kMaxPhase);
 }
 
-inline Score evaluate(const Position& pos, int chaos = kDefaultChaos) noexcept {
+inline Score evaluate(const Position& pos,
+                      int chaos = kDefaultChaos,
+                      bool legacy_defense = false,
+                      bool verified_sacrifice = true,
+                      bool tactical_verified = false) noexcept {
     const Color us = pos.side_to_move();
     const Color them = ~us;
     const int clamped_chaos = std::clamp(chaos, kMinChaos, kMaxChaos);
 
-    const detail::SideEval mine = detail::evaluate_side(pos, us);
-    const detail::SideEval theirs = detail::evaluate_side(pos, them);
+    const detail::SideEval mine = detail::evaluate_side(pos, us, legacy_defense);
+    const detail::SideEval theirs = detail::evaluate_side(pos, them, legacy_defense);
 
     TaperedScore total = mine.score - theirs.score;
 
     // Penalize surrendering defensive minor pieces against connected/protected passed pawns.
+    // v2.0.1 dials this back slightly so active tactical play isn't over-dampened.
+    const Score minor_pen_mg = legacy_defense ? 14 : 8;
+    const Score minor_pen_eg = legacy_defense ? 28 : 18;
     if (mine.minor_count == 0 && theirs.connected_or_protected_passers > 0) {
-        total.mg -= 14;
-        total.eg -= 28;
+        total.mg -= minor_pen_mg;
+        total.eg -= minor_pen_eg;
     }
     if (theirs.minor_count == 0 && mine.connected_or_protected_passers > 0) {
-        total.mg += 14;
-        total.eg += 28;
+        total.mg += minor_pen_mg;
+        total.eg += minor_pen_eg;
     }
 
     // Two-weakness conversion bonus (passed pawn or 7th-rank rook vs. multi-flank weaknesses).
@@ -603,19 +631,35 @@ inline Score evaluate(const Position& pos, int chaos = kDefaultChaos) noexcept {
         total.eg -= 24;
     }
 
-    TaperedScore king_atk = detail::king_attack_bonus(mine) - detail::king_attack_bonus(theirs);
     // Controlled Chaos / Alien bias scales bounded king-hunt & initiative bonuses smoothly.
+    // Verified Sacrifice Discipline (v2.0.1): when a side is down meaningful material
+    // (>= 150 cp), only grant full king-hunt/initiative bonuses when forcing tactics
+    // (checks/captures/mating pressure) confirm real compensation.
     const int chaos_scale = 100 + (clamped_chaos * 35) / 100; // 1.00x .. 1.35x
-    king_atk.mg = std::clamp((king_atk.mg * chaos_scale) / 100,
-                             -kMaxKingAttackBonusMg, kMaxKingAttackBonusMg);
-    king_atk.eg = std::clamp((king_atk.eg * chaos_scale) / 100,
-                             -kMaxKingAttackBonusMg / 4, kMaxKingAttackBonusMg / 4);
+    const int mat_diff_mg = mine.raw_material_mg - theirs.raw_material_mg;
+
+    TaperedScore mine_atk = detail::king_attack_bonus(mine);
+    TaperedScore their_atk = detail::king_attack_bonus(theirs);
+
+    int mine_sac_scale = 100;
+    if (verified_sacrifice && mat_diff_mg <= -150 && !tactical_verified) {
+        mine_sac_scale = 40; // Dampen blind material-dump bonus without tactical confirmation.
+    }
+
+    mine_atk.mg = (mine_atk.mg * chaos_scale * mine_sac_scale) / 10000;
+    mine_atk.eg = (mine_atk.eg * chaos_scale * mine_sac_scale) / 10000;
+    their_atk.mg = (their_atk.mg * chaos_scale) / 100;
+    their_atk.eg = (their_atk.eg * chaos_scale) / 100;
+
+    TaperedScore king_atk = mine_atk - their_atk;
+    king_atk.mg = std::clamp(king_atk.mg, -kMaxKingAttackBonusMg, kMaxKingAttackBonusMg);
+    king_atk.eg = std::clamp(king_atk.eg, -kMaxKingAttackBonusMg / 4, kMaxKingAttackBonusMg / 4);
     total += king_atk;
 
     // Side-to-move tempo plus bounded attack-context initiative bonus.
     total += kTempoBonus;
     if (mine.king_attackers >= 2) {
-        const int init_mg = (mine.king_attackers * 12 * chaos_scale) / 100;
+        const int init_mg = (mine.king_attackers * 12 * chaos_scale * mine_sac_scale) / 10000;
         total.mg += static_cast<Score>(std::min(init_mg, kMaxInitiativeBonusMg));
     }
 
