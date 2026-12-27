@@ -123,7 +123,6 @@ class EvalBarSidecarController extends Notifier<LocalEval?> {
   static const _kSidecarMinDepth = 6;
   static const _kSidecarMovetime = Duration(milliseconds: 1200);
 
-  EvalBarRequestDebouncer? _debouncer;
   Search? _activeSearch;
   StreamSubscription<UciInfo>? _infoSub;
   int _generation = 0;
@@ -137,6 +136,7 @@ class EvalBarSidecarController extends Notifier<LocalEval?> {
 
     final shouldRun = config.enabled &&
         activeEngineId == kMagicianDefaultEngine.id &&
+        position is Chess &&
         position.outcome == null;
 
     if (!shouldRun) {
@@ -147,7 +147,6 @@ class EvalBarSidecarController extends Notifier<LocalEval?> {
     ref.watch(engineProvider(config.spec));
 
     final debouncer = EvalBarRequestDebouncer(debounceMs: config.debounceMs);
-    _debouncer = debouncer;
     final gen = ++_generation;
 
     ref.onDispose(() {
@@ -156,7 +155,6 @@ class EvalBarSidecarController extends Notifier<LocalEval?> {
       }
       _cancelActive();
       debouncer.dispose();
-      _debouncer = null;
     });
 
     debouncer.schedule(position, (targetPos) {
@@ -191,34 +189,47 @@ class EvalBarSidecarController extends Notifier<LocalEval?> {
       );
       _activeSearch = search;
 
-      _infoSub = search.infos.listen((info) {
-        if (!ref.mounted || gen != _generation) return;
-        if (info.multiPv != 1) return;
-        if (info.depth < _kSidecarMinDepth && info.pv.isNotEmpty) return;
-        if (info.isLowerBound || info.isUpperBound) return;
+      _infoSub = search.infos.listen(
+        (info) {
+          if (!ref.mounted || gen != _generation) return;
+          if (info.multiPv != 1) return;
+          if (info.depth < _kSidecarMinDepth && info.pv.isNotEmpty) return;
+          if (info.isLowerBound || info.isUpperBound) return;
 
-        final isMate = info.mate != null;
-        final povEv = info.mate ?? info.cp;
-        if (povEv == null) return;
+          final isMate = info.mate != null;
+          final povEv = info.mate ?? info.cp;
+          if (povEv == null) return;
 
-        // Convert side-to-move score to White perspective to match EngineGauge.
-        final whiteEv = targetPos.turn == Side.white ? povEv : -povEv;
+          // Convert side-to-move score to White perspective to match EngineGauge.
+          final whiteEv = targetPos.turn == Side.white ? povEv : -povEv;
 
-        state = LocalEval(
-          position: targetPos,
-          searchTime: info.elapsed,
-          depth: info.depth,
-          nodes: info.nodes,
-          cp: isMate ? null : whiteEv,
-          mate: isMate ? whiteEv : null,
-          pvs: const IListConst([]),
-          millis: info.elapsed.inMilliseconds,
-          threatMode: false,
-        );
-      });
-    } catch (_) {
+          state = LocalEval(
+            position: targetPos,
+            searchTime: info.elapsed,
+            depth: info.depth,
+            nodes: info.nodes,
+            cp: isMate ? null : whiteEv,
+            mate: isMate ? whiteEv : null,
+            pvs: const IListConst([]),
+            millis: info.elapsed.inMilliseconds,
+            threatMode: false,
+          );
+        },
+        onError: (Object error, StackTrace _) {
+          if (kDebugMode) {
+            debugPrint('EvalBar sidecar stream error: $error');
+          }
+          if (ref.mounted && gen == _generation) {
+            state = null;
+          }
+        },
+      );
+    } catch (error) {
       // Sidecar failure never breaks The Magician primary analysis;
       // EngineGauge silently falls back to The Magician/saved/server eval.
+      if (kDebugMode) {
+        debugPrint('EvalBar sidecar failed: $error');
+      }
       if (ref.mounted && gen == _generation) {
         state = null;
       }

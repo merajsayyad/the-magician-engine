@@ -84,11 +84,22 @@ jobs:
           dart run build_runner build --delete-conflicting-outputs
           flutter build apk --debug --target-platform android-arm64
 
+      - name: Verify arm64 APK integrity & generate SHA256SUMS
+        working-directory: lichess-mobile/build/app/outputs/flutter-apk
+        run: |
+          test -s app-debug.apk
+          unzip -t app-debug.apk > /dev/null
+          sha256sum app-debug.apk > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
       - name: Upload Lichess + Magician APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: lichess-magician-arm64-debug-apk
-          path: lichess-mobile/build/app/outputs/flutter-apk/*.apk
+          compression-level: 0
+          path: |
+            lichess-mobile/build/app/outputs/flutter-apk/app-debug.apk
+            lichess-mobile/build/app/outputs/flutter-apk/SHA256SUMS.txt
           if-no-files-found: error
 
   build-lichess-magician-x86_64-apk:
@@ -157,9 +168,20 @@ jobs:
           dart run build_runner build --delete-conflicting-outputs
           flutter build apk --debug --target-platform android-x64
 
+      - name: Verify x86_64 APK integrity & generate SHA256SUMS
+        working-directory: lichess-mobile/build/app/outputs/flutter-apk
+        run: |
+          test -s app-debug.apk
+          unzip -t app-debug.apk > /dev/null
+          sha256sum app-debug.apk > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
       - name: Upload Lichess + Magician x86_64 APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: lichess-magician-x86_64-debug-apk
-          path: lichess-mobile/build/app/outputs/flutter-apk/*.apk
-          if-no-files-found: warn
+          compression-level: 0
+          path: |
+            lichess-mobile/build/app/outputs/flutter-apk/app-debug.apk
+            lichess-mobile/build/app/outputs/flutter-apk/SHA256SUMS.txt
+          if-no-files-found: error
