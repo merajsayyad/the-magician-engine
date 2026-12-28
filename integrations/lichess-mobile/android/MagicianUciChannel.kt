@@ -54,10 +54,11 @@ class MagicianUciChannel(
     @Volatile private var stdin: BufferedWriter? = null
     @Volatile private var searching = false
 
-    // Off-UI-thread trailing throttle for high-frequency `info ` lines.
+    // Off-UI-thread trailing throttle keyed by `multipv <k>` so MultiPV 1..10 lines
+    // never overwrite each other within the throttle window.
     private val infoLock = Any()
     private var lastInfoEmitMs = 0L
-    private var pendingInfoLine: String? = null
+    private val pendingInfoByPv = LinkedHashMap<Int, String>()
     private var pendingInfoFlush: ScheduledFuture<*>? = null
 
     init {
@@ -78,12 +79,18 @@ class MagicianUciChannel(
             "start" -> {
                 val hashMb = (call.argument<Int>("hashMb") ?: DEFAULT_HASH_MB)
                     .coerceIn(MIN_HASH_MB, MAX_HASH_MB)
+                val threads = (call.argument<Int>("threads") ?: DEFAULT_THREADS)
+                    .coerceIn(MIN_THREADS, MAX_THREADS)
                 val multiPv = (call.argument<Int>("multiPv") ?: DEFAULT_MULTI_PV)
                     .coerceIn(MIN_MULTI_PV, MAX_MULTI_PV)
                 val chaos = (call.argument<Int>("chaos") ?: DEFAULT_CHAOS)
                     .coerceIn(MIN_CHAOS, MAX_CHAOS)
                 val customPath = call.argument<String>("binaryPath")
-                executor.execute { handleStart(customPath, hashMb, multiPv, chaos, result) }
+                val binaryName = call.argument<String>("binaryName")
+                val preferStockfish = call.argument<Boolean>("preferStockfish") ?: true
+                executor.execute {
+                    handleStart(customPath, binaryName, preferStockfish, threads, hashMb, multiPv, chaos, result)
+                }
             }
             "send" -> {
                 val cmd = call.argument<String>("command")
@@ -104,8 +111,43 @@ class MagicianUciChannel(
         }
     }
 
+    private fun resolveBinary(
+        customPath: String?,
+        binaryName: String?,
+        preferStockfish: Boolean,
+    ): File? {
+        if (!customPath.isNullOrBlank()) {
+            val candidate = File(customPath).canonicalFile
+            val dataRoot = context.filesDir.parentFile?.canonicalFile ?: context.filesDir.canonicalFile
+            val allowedRoot = File(dataRoot, "app_flutter/magician_engines").canonicalFile
+            val filesEngines = File(context.filesDir, "magician_engines").canonicalFile
+            val inAllowed = candidate.path.startsWith(allowedRoot.path + File.separator) ||
+                candidate.path.startsWith(filesEngines.path + File.separator) ||
+                candidate.path.startsWith(context.filesDir.canonicalPath + File.separator)
+            if (!inAllowed) {
+                Log.w(TAG, "Blocked custom engine path outside app private storage: ${candidate.path}")
+                return null
+            }
+            return candidate
+        }
+        val libDir = File(context.applicationInfo.nativeLibraryDir)
+        if (!binaryName.isNullOrBlank() &&
+            !binaryName.contains('/') &&
+            !binaryName.contains('\\') &&
+            !binaryName.contains("..")
+        ) {
+            return File(libDir, binaryName)
+        }
+        val sf19 = File(libDir, "libstockfish19.so")
+        val magician = File(libDir, "libmagician.so")
+        return if (preferStockfish && sf19.exists()) sf19 else magician
+    }
+
     private fun handleStart(
         customPath: String?,
+        binaryName: String?,
+        preferStockfish: Boolean,
+        threads: Int,
         hashMb: Int,
         multiPv: Int,
         chaos: Int,
@@ -113,10 +155,12 @@ class MagicianUciChannel(
     ) {
         terminateProcessSingleFlight("respawn")
 
-        val binary = if (!customPath.isNullOrBlank()) {
-            File(customPath)
-        } else {
-            File(context.applicationInfo.nativeLibraryDir, "libmagician.so")
+        val binary = resolveBinary(customPath, binaryName, preferStockfish)
+        if (binary == null) {
+            mainHandler.post {
+                result.error("BAD_BINARY_PATH", "Custom engine path is outside app private storage", null)
+            }
+            return
         }
 
         if (!binary.exists() || !binary.canExecute()) {
@@ -149,16 +193,19 @@ class MagicianUciChannel(
             val idName = waitForToken(proc, reader, "uciok", HANDSHAKE_TIMEOUT_MS)
                 ?: throw IllegalStateException("Engine exited or timed out before uciok")
 
+            writer.write("setoption name Threads value $threads\n")
             writer.write("setoption name Hash value $hashMb\n")
             writer.write("setoption name MultiPV value $multiPv\n")
-            writer.write("setoption name Chaos value $chaos\n")
+            if (idName.startsWith("The Magician")) {
+                writer.write("setoption name Chaos value $chaos\n")
+            }
             writer.write("isready\n")
             writer.flush()
             waitForToken(proc, reader, "readyok", HANDSHAKE_TIMEOUT_MS)
                 ?: throw IllegalStateException("Engine exited or timed out before readyok")
 
             startReaderLoop(proc, reader, myGen)
-            Log.i(TAG, "Started UCI engine gen=$myGen id='$idName' hash=${hashMb}MB multiPv=$multiPv chaos=$chaos")
+            Log.i(TAG, "Started UCI engine gen=$myGen id='$idName' threads=$threads hash=${hashMb}MB multiPv=$multiPv chaos=$chaos")
             mainHandler.post { result.success(idName) }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start UCI engine gen=$myGen: ${e.message}", e)
@@ -176,7 +223,7 @@ class MagicianUciChannel(
         timeoutMs: Long,
     ): String? {
         val deadline = System.currentTimeMillis() + timeoutMs
-        var idName = "The Magician 2.0.0"
+        var idName = "Stockfish 19"
         while (System.currentTimeMillis() < deadline) {
             if (!reader.ready()) {
                 if (!proc.isAlive) {
@@ -355,52 +402,57 @@ class MagicianUciChannel(
             -1
         }
 
+    private fun parseMultiPvKey(line: String): Int {
+        val match = MULTI_PV_REGEX.find(line) ?: return 1
+        return match.groupValues[1].toIntOrNull()?.coerceIn(MIN_MULTI_PV, MAX_MULTI_PV) ?: 1
+    }
+
     private fun emitInfoThrottled(line: String) {
+        val pvKey = parseMultiPvKey(line)
         val now = System.currentTimeMillis()
-        var emitNow = false
+        var toEmitNow: List<String>? = null
         synchronized(infoLock) {
+            pendingInfoByPv[pvKey] = line
             if (now - lastInfoEmitMs >= INFO_THROTTLE_MS) {
                 lastInfoEmitMs = now
-                pendingInfoLine = null
                 pendingInfoFlush?.cancel(false)
                 pendingInfoFlush = null
-                emitNow = true
-            } else {
-                pendingInfoLine = line
-                if (pendingInfoFlush == null) {
-                    val delay = (INFO_THROTTLE_MS - (now - lastInfoEmitMs)).coerceAtLeast(10L)
+                toEmitNow = ArrayList(pendingInfoByPv.values)
+                pendingInfoByPv.clear()
+            } else if (pendingInfoFlush == null && !watchdogExecutor.isShutdown) {
+                val delay = (INFO_THROTTLE_MS - (now - lastInfoEmitMs)).coerceAtLeast(10L)
+                try {
                     pendingInfoFlush = watchdogExecutor.schedule({
                         flushPendingInfoImmediate()
                     }, delay, TimeUnit.MILLISECONDS)
+                } catch (_: java.util.concurrent.RejectedExecutionException) {
+                    // Executor shutting down; drop trailing flush safely.
                 }
             }
         }
-        if (emitNow) {
-            emitLineImmediate(line)
-        }
+        toEmitNow?.forEach { emitLineImmediate(it) }
     }
 
     private fun flushPendingInfoImmediate() {
-        val toEmit: String?
+        val toEmit: List<String>
         synchronized(infoLock) {
             pendingInfoFlush?.cancel(false)
             pendingInfoFlush = null
-            toEmit = pendingInfoLine
-            pendingInfoLine = null
-            if (toEmit != null) {
-                lastInfoEmitMs = System.currentTimeMillis()
+            if (pendingInfoByPv.isEmpty()) {
+                return
             }
+            toEmit = ArrayList(pendingInfoByPv.values)
+            pendingInfoByPv.clear()
+            lastInfoEmitMs = System.currentTimeMillis()
         }
-        if (toEmit != null) {
-            emitLineImmediate(toEmit)
-        }
+        toEmit.forEach { emitLineImmediate(it) }
     }
 
     private fun clearPendingInfo() {
         synchronized(infoLock) {
             pendingInfoFlush?.cancel(false)
             pendingInfoFlush = null
-            pendingInfoLine = null
+            pendingInfoByPv.clear()
         }
     }
 
@@ -419,16 +471,20 @@ class MagicianUciChannel(
         const val METHOD_CHANNEL = "org.lichess.mobile/magician_uci"
         const val EVENT_CHANNEL = "org.lichess.mobile/magician_uci_events"
         const val MIN_HASH_MB = 1
-        const val MAX_HASH_MB = 32
+        const val MAX_HASH_MB = 64
         const val DEFAULT_HASH_MB = 16
+        const val MIN_THREADS = 1
+        const val MAX_THREADS = 2
+        const val DEFAULT_THREADS = 1
         const val MIN_MULTI_PV = 1
-        const val MAX_MULTI_PV = 5
-        const val DEFAULT_MULTI_PV = 1
+        const val MAX_MULTI_PV = 10
+        const val DEFAULT_MULTI_PV = 5
         const val MIN_CHAOS = 0
         const val MAX_CHAOS = 100
         const val DEFAULT_CHAOS = 25
         const val HANDSHAKE_TIMEOUT_MS = 5000L
         const val STOP_WATCHDOG_MS = 1200L
         const val INFO_THROTTLE_MS = 80L
+        private val MULTI_PV_REGEX = Regex("\\bmultipv\\s+(\\d+)\\b")
     }
 }

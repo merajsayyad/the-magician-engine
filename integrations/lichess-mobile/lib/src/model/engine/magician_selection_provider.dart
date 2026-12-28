@@ -1,20 +1,25 @@
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lichess_mobile/src/model/engine/magician_pv_harness.dart';
 import 'package:lichess_mobile/src/model/engine/magician_transport.dart';
 import 'package:lichess_mobile/src/model/engine/official_engine_catalog.dart';
 import 'package:lichess_mobile/src/view/engine/magician_engine_selector.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
-/// Immutable state for the active local analysis engine selection.
+/// Immutable state for the active local analysis engine & Magician Mode harness.
 ///
-/// Defaults strictly to [kMagicianDefaultEngine] (The Magician v2.0.1,
-/// bundled `libmagician.so`, Hash clamped `1–32 MB`, default `16 MB`).
+/// Defaults strictly to [kStockfish19DefaultEngine] (Stockfish 19 `sf_19`,
+/// bundled `libstockfish19.so`, Threads clamped `1–2` default `1`,
+/// Hash clamped `1–64 MB` default `16 MB`) with [MagicianMode.balanced].
 class MagicianSelectionState {
   const MagicianSelectionState({
-    this.activeEngine = kMagicianDefaultEngine,
-    this.hashMb = MagicianTransport.kMagicianDefaultHashMb,
+    this.activeEngine = kStockfish19DefaultEngine,
+    this.magicianMode = MagicianMode.balanced,
+    this.threads = MagicianTransport.kDefaultThreads,
+    this.hashMb = 16,
+    this.displayPvCount = 5,
     this.targetDepth = MagicianTransport.kMagicianDefaultDepth,
     this.chaos = MagicianTransport.kMagicianDefaultChaos,
     this.dualEngineEvalBar = false,
@@ -26,12 +31,15 @@ class MagicianSelectionState {
   });
 
   final OfficialEngineEntry activeEngine;
+  final MagicianMode magicianMode;
+  final int threads;
   final int hashMb;
+  final int displayPvCount;
   final int targetDepth;
   final int chaos;
 
-  /// Dual-Engine Analysis Split (v2.0.1):
-  /// When true, The Magician remains the primary MultiPV move/arrow engine while
+  /// Dual-Engine Analysis Split:
+  /// When true, the primary engine drives MultiPV move/arrow lines while
   /// lightweight built-in Stockfish drives ONLY the Evaluation Bar with tight
   /// mobile caps (1 thread, <= 16 MB Hash, debounced requests).
   final bool dualEngineEvalBar;
@@ -42,14 +50,21 @@ class MagicianSelectionState {
   final List<OfficialEngineEntry> installedEngines;
   final Map<String, String> installedPaths;
 
-  /// Binary path for the active downloaded UCI engine, or null for bundled `libmagician.so`.
+  /// Binary path for the active downloaded UCI engine, or null for bundled native libraries.
   String? get activeBinaryPath =>
       activeEngine.isBuiltIn ? null : installedPaths[activeEngine.id];
 
-  int get clampedHashMb => activeEngine.id == kMagicianDefaultEngine.id
-      ? MagicianTransport.clampHashMb(hashMb)
-      : hashMb.clamp(activeEngine.minHashMb, activeEngine.maxHashMb);
+  bool get isStockfish19Default => activeEngine.id == kStockfish19DefaultEngine.id;
+  bool get isMagicianClassic => activeEngine.id == kMagicianClassicEngine.id;
 
+  int get clampedThreads => MagicianTransport.clampThreads(threads);
+
+  int get clampedHashMb => MagicianTransport.clampHashMb(
+    hashMb,
+    maxHashMb: activeEngine.maxHashMb,
+  ).clamp(activeEngine.minHashMb, activeEngine.maxHashMb);
+
+  int get clampedDisplayPvCount => displayPvCount.clamp(1, 5);
   int get clampedDepth => MagicianTransport.clampDepth(targetDepth);
   int get clampedChaos => MagicianTransport.clampChaos(chaos);
   int get clampedEvalBarHashMb => evalBarMaxHashMb.clamp(1, 16);
@@ -58,7 +73,10 @@ class MagicianSelectionState {
 
   MagicianSelectionState copyWith({
     OfficialEngineEntry? activeEngine,
+    MagicianMode? magicianMode,
+    int? threads,
     int? hashMb,
+    int? displayPvCount,
     int? targetDepth,
     int? chaos,
     bool? dualEngineEvalBar,
@@ -69,7 +87,10 @@ class MagicianSelectionState {
     Map<String, String>? installedPaths,
   }) => MagicianSelectionState(
     activeEngine: activeEngine ?? this.activeEngine,
+    magicianMode: magicianMode ?? this.magicianMode,
+    threads: threads ?? this.threads,
     hashMb: hashMb ?? this.hashMb,
+    displayPvCount: displayPvCount ?? this.displayPvCount,
     targetDepth: targetDepth ?? this.targetDepth,
     chaos: chaos ?? this.chaos,
     dualEngineEvalBar: dualEngineEvalBar ?? this.dualEngineEvalBar,
@@ -86,17 +107,31 @@ class MagicianSelectionController extends Notifier<MagicianSelectionState> {
   MagicianSelectionState build() => const MagicianSelectionState();
 
   void selectEngine(OfficialEngineEntry entry) {
-    final nextHash = entry.id == kMagicianDefaultEngine.id
-        ? MagicianTransport.clampHashMb(entry.defaultHashMb)
-        : entry.defaultHashMb.clamp(entry.minHashMb, entry.maxHashMb);
+    final nextHash = MagicianTransport.clampHashMb(
+      entry.defaultHashMb,
+      maxHashMb: entry.maxHashMb,
+    ).clamp(entry.minHashMb, entry.maxHashMb);
     state = state.copyWith(activeEngine: entry, hashMb: nextHash);
+  }
+
+  void setMagicianMode(MagicianMode mode) {
+    state = state.copyWith(magicianMode: mode);
+  }
+
+  void setThreads(int threads) {
+    state = state.copyWith(threads: MagicianTransport.clampThreads(threads));
+  }
+
+  void setDisplayPvCount(int count) {
+    state = state.copyWith(displayPvCount: count.clamp(1, 5));
   }
 
   void setHashMb(int hashMb) {
     final active = state.activeEngine;
-    final clamped = active.id == kMagicianDefaultEngine.id
-        ? MagicianTransport.clampHashMb(hashMb)
-        : hashMb.clamp(active.minHashMb, active.maxHashMb);
+    final clamped = MagicianTransport.clampHashMb(
+      hashMb,
+      maxHashMb: active.maxHashMb,
+    ).clamp(active.minHashMb, active.maxHashMb);
     state = state.copyWith(hashMb: clamped);
   }
 
@@ -142,19 +177,28 @@ class MagicianSelectionController extends Notifier<MagicianSelectionState> {
       ..[entry.id] = path;
     state = state.copyWith(
       activeEngine: updatedEntry,
-      hashMb: updatedEntry.defaultHashMb.clamp(
-        updatedEntry.minHashMb,
-        updatedEntry.maxHashMb,
-      ),
+      hashMb: MagicianTransport.clampHashMb(
+        updatedEntry.defaultHashMb,
+        maxHashMb: updatedEntry.maxHashMb,
+      ).clamp(updatedEntry.minHashMb, updatedEntry.maxHashMb),
       installedEngines: nextList,
       installedPaths: nextPaths,
     );
   }
 
-  void fallbackToMagician() {
+  /// Falls back to [kStockfish19DefaultEngine], or keeps [kMagicianClassicEngine]
+  /// if it was explicitly requested or is currently selected.
+  void fallbackToMagician({bool preferClassic = false}) {
+    final target = preferClassic || state.isMagicianClassic
+        ? kMagicianClassicEngine
+        : kStockfish19DefaultEngine;
     state = state.copyWith(
-      activeEngine: kMagicianDefaultEngine,
-      hashMb: MagicianTransport.kMagicianDefaultHashMb,
+      activeEngine: target,
+      hashMb: MagicianTransport.clampHashMb(
+        target.defaultHashMb,
+        maxHashMb: target.maxHashMb,
+      ).clamp(target.minHashMb, target.maxHashMb),
+      threads: MagicianTransport.kDefaultThreads,
     );
   }
 }
@@ -187,6 +231,7 @@ Future<void> showMagicianEngineSelectorSheet(
         return MagicianEngineSelectorSheet(
           activeEngineId: selection.activeEngine.id,
           hashMb: selection.clampedHashMb,
+          threads: selection.clampedThreads,
           statusLabel: statusLabel,
           installedEngines: selection.installedEngines,
           downloadDir: downloadDir,
@@ -196,6 +241,10 @@ Future<void> showMagicianEngineSelectorSheet(
           },
           onHashChanged: (mb) {
             ctrl.setHashMb(mb);
+            onEngineChanged?.call();
+          },
+          onThreadsChanged: (t) {
+            ctrl.setThreads(t);
             onEngineChanged?.call();
           },
           onEngineDownloaded: (entry, path, verified) {

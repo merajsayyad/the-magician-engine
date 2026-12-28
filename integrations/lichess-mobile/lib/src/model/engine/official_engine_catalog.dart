@@ -43,13 +43,28 @@ class OfficialEngineEntry {
   bool get isSourceOnly => !isBuiltIn && downloadUrl == null;
 }
 
-/// Built-in default: ALWAYS pinned first and used as automatic fallback.
-const kMagicianDefaultEngine = OfficialEngineEntry(
-  id: 'the-magician-v2.0.0',
-  name: 'The Magician',
-  version: '2.0.0',
+/// Built-in default: Stockfish 19 (sf_19) paired with the Magician MultiPV Harness.
+const kStockfish19DefaultEngine = OfficialEngineEntry(
+  id: 'stockfish-19-sf19',
+  name: 'Stockfish 19',
+  version: 'sf_19',
   isBuiltIn: true,
-  subtitle: 'Built-in · Endgame v2.0 · Offline · Zero NNUE',
+  subtitle: 'Official 2026 Release · MultiPV 5-10 Magician Harness · Mobile Capped',
+  defaultHashMb: 16,
+  minHashMb: 1,
+  maxHashMb: 64,
+);
+
+/// Built-in default alias pointing to [kStockfish19DefaultEngine].
+const kMagicianDefaultEngine = kStockfish19DefaultEngine;
+
+/// Classic zero-NNUE offline C++20 engine fallback.
+const kMagicianClassicEngine = OfficialEngineEntry(
+  id: 'the-magician-v2.0.1',
+  name: 'The Magician (Classic)',
+  version: '2.0.1',
+  isBuiltIn: true,
+  subtitle: 'Built-in · Classic C++20 · Offline · Zero NNUE',
   defaultHashMb: 16,
   minHashMb: 1,
   maxHashMb: 32,
@@ -81,21 +96,24 @@ const kBuiltinStockfishLightEngine = OfficialEngineEntry(
 /// Curated catalog of built-in engines and official public GitHub release entries.
 /// Only HTTPS GitHub release URLs are permitted by [isAllowedOfficialUrl].
 const kOfficialEngineCatalog = <OfficialEngineEntry>[
-  kMagicianDefaultEngine,
+  kStockfish19DefaultEngine,
+  kMagicianClassicEngine,
   kBuiltinLc0Engine,
   kBuiltinStockfishLightEngine,
   OfficialEngineEntry(
     id: 'stockfish-official-arm64',
     name: 'Stockfish',
-    version: 'official',
+    version: 'sf_19',
     isBuiltIn: false,
-    subtitle: 'Official GitHub Release · arm64-v8a',
+    subtitle: 'Official GitHub Release (sf_19) · arm64-v8a Universal',
     downloadUrl:
-        'https://github.com/official-stockfish/Stockfish/releases/latest/download/stockfish-android-armv8.tar',
+        'https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-android-arm64-universal.tar.gz',
+    expectedSha256:
+        'ebb24051aa4a222b4daaf049b882ecf1163d370c128fe02316602643f4d5e426',
     approxSizeMb: 48,
     defaultHashMb: 16,
     minHashMb: 1,
-    maxHashMb: 256,
+    maxHashMb: 64,
   ),
   OfficialEngineEntry(
     id: 'rodent-iv-source',
@@ -164,6 +182,32 @@ bool isTarArchiveUrl(String url) {
   final uri = Uri.tryParse(url);
   if (uri == null) return false;
   return uri.path.toLowerCase().endsWith('.tar');
+}
+
+/// Returns true if the URL path points to a `.tar.gz` or `.tgz` archive.
+bool isTarGzArchiveUrl(String url) {
+  final uri = Uri.tryParse(url);
+  if (uri == null) return false;
+  final path = uri.path.toLowerCase();
+  return path.endsWith('.tar.gz') || path.endsWith('.tgz');
+}
+
+/// Stream-decompresses a gzip archive into [tarOutput] using `dart:io`.
+Future<bool> _decompressGzipToFile(File gzFile, File tarOutput) async {
+  final sink = tarOutput.openWrite();
+  try {
+    var totalBytes = 0;
+    await for (final chunk in gzFile.openRead().transform(gzip.decoder)) {
+      sink.add(chunk);
+      totalBytes += chunk.length;
+    }
+    await sink.flush();
+    return totalBytes > 0;
+  } catch (_) {
+    return false;
+  } finally {
+    await sink.close();
+  }
 }
 
 int? _parseTarOctal(Uint8List header, int offset, int length) {
@@ -417,9 +461,45 @@ class OfficialEngineDownloader {
         verified = true;
       }
 
-      // Extract binary if the release asset is a `.tar` archive.
+      // Extract binary if the release asset is a `.tar.gz` / `.tgz` or `.tar` archive.
       File candidate = tempFile;
-      if (isTarArchiveUrl(url)) {
+      if (isTarGzArchiveUrl(url)) {
+        final tempTar = File('${targetDir.path}/${entry.id}.decomp.tar');
+        var extracted = false;
+        try {
+          onProgress?.call(DownloadProgress(
+            receivedBytes: received,
+            totalBytes: total,
+            phase: 'Decompressing archive…',
+          ));
+          final decompressed = await _decompressGzipToFile(tempFile, tempTar);
+          await _deleteIfExists(tempFile);
+          if (!decompressed) {
+            return const DownloadResult.failure(
+              'Archive decompression failed or produced empty output. Using fallback engine.',
+            );
+          }
+          onProgress?.call(DownloadProgress(
+            receivedBytes: received,
+            totalBytes: total,
+            phase: 'Extracting engine binary…',
+          ));
+          extracted = await _extractExecutableFromTar(
+            tempTar,
+            extractedTemp,
+            preferredToken: entry.name,
+          );
+        } finally {
+          await _deleteIfExists(tempTar);
+        }
+        if (!extracted) {
+          await _deleteIfExists(extractedTemp);
+          return const DownloadResult.failure(
+            'Archive did not contain a valid engine binary. Using fallback engine.',
+          );
+        }
+        candidate = extractedTemp;
+      } else if (isTarArchiveUrl(url)) {
         onProgress?.call(DownloadProgress(
           receivedBytes: received,
           totalBytes: total,
@@ -434,7 +514,7 @@ class OfficialEngineDownloader {
         if (!extracted) {
           await _deleteIfExists(extractedTemp);
           return const DownloadResult.failure(
-            'Archive did not contain a valid engine binary. Using The Magician v2.0.0 as fallback.',
+            'Archive did not contain a valid engine binary. Using fallback engine.',
           );
         }
         candidate = extractedTemp;

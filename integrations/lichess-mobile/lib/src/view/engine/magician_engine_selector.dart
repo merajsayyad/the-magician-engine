@@ -4,9 +4,11 @@ import 'package:lichess_mobile/src/model/engine/magician_transport.dart';
 import 'package:lichess_mobile/src/model/engine/official_engine_catalog.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Touch-first Material 3 bottom sheet for selecting the Game Analysis engine
-/// (The Magician v1.5.0 pinned first & default), built-in Lc0 / Stockfish Light,
-/// and downloading official UCI engines.
+/// Touch-first Material 3 bottom sheet for selecting the Game Analysis engine:
+/// - Pinned default: **Stockfish 19 (`sf_19`)** with Threads (`1–2`) & Hash (`1–64 MB`) guardrails.
+/// - Built-in offline classic: **The Magician 2.0.1** (zero NNUE, `1–32 MB`).
+/// - Built-in **Leela Chess Zero (Lc0)** (weights warning) & Stockfish Light.
+/// - Verified official GitHub release downloads (`sf_19`).
 class MagicianEngineSelectorSheet extends StatefulWidget {
   const MagicianEngineSelectorSheet({
     super.key,
@@ -18,16 +20,20 @@ class MagicianEngineSelectorSheet extends StatefulWidget {
     required this.onSelectEngine,
     required this.onHashChanged,
     required this.onEngineDownloaded,
+    this.threads = MagicianTransport.kDefaultThreads,
+    this.onThreadsChanged,
     this.onVerifyEngine,
   });
 
   final String activeEngineId;
   final int hashMb;
+  final int threads;
   final String statusLabel;
   final List<OfficialEngineEntry> installedEngines;
   final Directory downloadDir;
   final ValueChanged<OfficialEngineEntry> onSelectEngine;
   final ValueChanged<int> onHashChanged;
+  final ValueChanged<int>? onThreadsChanged;
   final void Function(OfficialEngineEntry entry, String path, bool verified) onEngineDownloaded;
 
   /// Optional custom UCI handshake verifier invoked after download/extraction.
@@ -41,6 +47,7 @@ class MagicianEngineSelectorSheet extends StatefulWidget {
 class _MagicianEngineSelectorSheetState extends State<MagicianEngineSelectorSheet> {
   final OfficialEngineDownloader _downloader = OfficialEngineDownloader();
   late double _draftHashMb = _clampForActive(widget.hashMb).toDouble();
+  late int _draftThreads = MagicianTransport.clampThreads(widget.threads);
   String? _downloadingId;
   DownloadProgress? _progress;
   String? _errorBanner;
@@ -52,15 +59,15 @@ class _MagicianEngineSelectorSheetState extends State<MagicianEngineSelectorShee
     for (final eng in widget.installedEngines) {
       if (eng.id == widget.activeEngineId) return eng;
     }
-    return kMagicianDefaultEngine;
+    return kStockfish19DefaultEngine;
   }
 
   int _clampForActive(int value) {
     final active = _activeEntry;
-    if (active.id == kMagicianDefaultEngine.id) {
-      return MagicianTransport.clampHashMb(value);
-    }
-    return value.clamp(active.minHashMb, active.maxHashMb);
+    return MagicianTransport.clampHashMb(
+      value,
+      maxHashMb: active.maxHashMb,
+    ).clamp(active.minHashMb, active.maxHashMb);
   }
 
   @override
@@ -68,6 +75,9 @@ class _MagicianEngineSelectorSheetState extends State<MagicianEngineSelectorShee
     super.didUpdateWidget(oldWidget);
     if (oldWidget.hashMb != widget.hashMb || oldWidget.activeEngineId != widget.activeEngineId) {
       _draftHashMb = _clampForActive(widget.hashMb).toDouble();
+    }
+    if (oldWidget.threads != widget.threads) {
+      _draftThreads = MagicianTransport.clampThreads(widget.threads);
     }
   }
 
@@ -86,7 +96,11 @@ class _MagicianEngineSelectorSheetState extends State<MagicianEngineSelectorShee
       probe = await MagicianTransport.connect(
         engineId: entry.id,
         binaryPath: path,
-        hashSizeInMb: MagicianTransport.clampHashMb(entry.defaultHashMb),
+        hashSizeInMb: MagicianTransport.clampHashMb(
+          entry.defaultHashMb,
+          maxHashMb: entry.maxHashMb,
+        ),
+        threads: MagicianTransport.kDefaultThreads,
       );
       return true;
     } catch (_) {
@@ -117,9 +131,9 @@ class _MagicianEngineSelectorSheetState extends State<MagicianEngineSelectorShee
       setState(() {
         _downloadingId = null;
         _progress = null;
-        _errorBanner = result.error ?? 'Using The Magician v1.5.0 as fallback.';
+        _errorBanner = result.error ?? 'Using Stockfish 19 (sf_19) as fallback.';
       });
-      widget.onSelectEngine(kMagicianDefaultEngine);
+      widget.onSelectEngine(kStockfish19DefaultEngine);
       return;
     }
 
@@ -147,9 +161,9 @@ class _MagicianEngineSelectorSheetState extends State<MagicianEngineSelectorShee
       } catch (_) {}
       setState(() {
         _errorBanner =
-            '${entry.name} failed UCI handshake verification and was removed. Using The Magician v1.5.0 as fallback.';
+            '${entry.name} failed UCI handshake verification and was removed. Using Stockfish 19 (sf_19) as fallback.';
       });
-      widget.onSelectEngine(kMagicianDefaultEngine);
+      widget.onSelectEngine(kStockfish19DefaultEngine);
     }
   }
 
@@ -161,12 +175,13 @@ class _MagicianEngineSelectorSheetState extends State<MagicianEngineSelectorShee
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isMagicianActive = widget.activeEngineId == kMagicianDefaultEngine.id;
+    final isDefaultActive = widget.activeEngineId == kStockfish19DefaultEngine.id;
     final otherBuiltIn = kOfficialEngineCatalog
-        .where((e) => e.isBuiltIn && e.id != kMagicianDefaultEngine.id)
+        .where((e) => e.isBuiltIn && e.id != kStockfish19DefaultEngine.id)
         .toList();
     final downloadable = kOfficialEngineCatalog.where((e) => !e.isBuiltIn).toList();
     final hasRange = _activeEntry.maxHashMb > _activeEntry.minHashMb;
+    final showThreads = widget.onThreadsChanged != null;
 
     return SafeArea(
       child: ConstrainedBox(
@@ -200,25 +215,23 @@ class _MagicianEngineSelectorSheetState extends State<MagicianEngineSelectorShee
                     ListTile(
                       contentPadding: EdgeInsets.zero,
                       minVerticalPadding: 8,
-                      leading: _selectionIcon(context, isMagicianActive),
+                      leading: _selectionIcon(context, isDefaultActive),
                       title: Text(
-                        '${kMagicianDefaultEngine.name} v${kMagicianDefaultEngine.version}',
+                        '${kStockfish19DefaultEngine.name} (${kStockfish19DefaultEngine.version})',
                       ),
-                      subtitle: Text(kMagicianDefaultEngine.subtitle),
+                      subtitle: Text(
+                        '${kStockfish19DefaultEngine.subtitle} · Threads 1–2 · Hash 1–64 MB',
+                      ),
                       trailing: Chip(
-                        label: Text(isMagicianActive ? widget.statusLabel : 'Ready'),
+                        label: Text(isDefaultActive ? widget.statusLabel : 'Ready'),
                       ),
-                      onTap: () => widget.onSelectEngine(kMagicianDefaultEngine),
+                      onTap: () => widget.onSelectEngine(kStockfish19DefaultEngine),
                     ),
                     const SizedBox(height: 8),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text(
-                          _activeEntry.id == kMagicianDefaultEngine.id
-                              ? 'Hash (MB · The Magician)'
-                              : 'Hash (MB · ${_activeEntry.name})',
-                        ),
+                        Text('Hash (MB · ${_activeEntry.name})'),
                         Text('${_draftHashMb.round()} MB'),
                       ],
                     ),
@@ -240,6 +253,31 @@ class _MagicianEngineSelectorSheetState extends State<MagicianEngineSelectorShee
                           ? (v) => widget.onHashChanged(_clampForActive(v.round()))
                           : null,
                     ),
+                    if (showThreads) ...[
+                      const SizedBox(height: 4),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text('Threads (Guardrail 1–2)'),
+                          Text('$_draftThreads'),
+                        ],
+                      ),
+                      Slider(
+                        value: _draftThreads.toDouble(),
+                        min: MagicianTransport.kMinThreads.toDouble(),
+                        max: MagicianTransport.kMaxThreads.toDouble(),
+                        divisions: MagicianTransport.kMaxThreads - MagicianTransport.kMinThreads,
+                        label: '$_draftThreads',
+                        semanticFormatterCallback: (v) =>
+                            'Engine threads, ${v.round()}, adjustable from ${MagicianTransport.kMinThreads} to ${MagicianTransport.kMaxThreads}',
+                        onChanged: (v) => setState(
+                          () => _draftThreads = MagicianTransport.clampThreads(v.round()),
+                        ),
+                        onChangeEnd: (v) => widget.onThreadsChanged?.call(
+                          MagicianTransport.clampThreads(v.round()),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -268,7 +306,11 @@ class _MagicianEngineSelectorSheetState extends State<MagicianEngineSelectorShee
                 ListTile(
                   minTileHeight: 48,
                   leading: _selectionIcon(context, widget.activeEngineId == eng.id),
-                  title: Text(eng.name),
+                  title: Text(
+                    eng.id == kMagicianClassicEngine.id
+                        ? '${eng.name} v${eng.version}'
+                        : eng.name,
+                  ),
                   subtitle: Text(eng.subtitle),
                   onTap: () => widget.onSelectEngine(eng),
                 ),

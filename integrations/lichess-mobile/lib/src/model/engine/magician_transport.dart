@@ -25,10 +25,14 @@ class MagicianTransport {
   static const eventChannelName = 'org.lichess.mobile/magician_uci_events';
   static const int kMagicianMinHashMb = 1;
   static const int kMagicianMaxHashMb = 32;
+  static const int kStockfishMaxHashMb = 64;
   static const int kMagicianDefaultHashMb = 16;
+  static const int kMinThreads = 1;
+  static const int kMaxThreads = 2;
+  static const int kDefaultThreads = 1;
   static const int kMagicianMinMultiPv = 1;
-  static const int kMagicianMaxMultiPv = 5;
-  static const int kMagicianDefaultMultiPv = 1;
+  static const int kMagicianMaxMultiPv = 10;
+  static const int kMagicianDefaultMultiPv = 5;
   static const int kMagicianMinChaos = 0;
   static const int kMagicianMaxChaos = 100;
   static const int kMagicianDefaultChaos = 25;
@@ -36,6 +40,9 @@ class MagicianTransport {
   static const int kMagicianMaxDepth = 24;
   static const int kMagicianDefaultDepth = 16;
   static const Duration kInfoThrottleWindow = Duration(milliseconds: 60);
+  static final RegExp _multiPvRe = RegExp(r'\bmultipv\s+(\d+)\b');
+
+  static int clampThreads(int value) => value.clamp(kMinThreads, kMaxThreads);
 
   static int clampMultiPv(int value) =>
       value.clamp(kMagicianMinMultiPv, kMagicianMaxMultiPv);
@@ -58,33 +65,43 @@ class MagicianTransport {
   Future<void>? _disposeFuture;
 
   Timer? _infoThrottleTimer;
-  String? _pendingInfoLine;
+  final Map<int, String> _pendingInfoByPv = <int, String>{};
 
   Stream<String> get lines => _lines.stream;
   Future<String?> get death => _death.future;
   bool get isDead => _death.isCompleted;
 
-  static int clampHashMb(int value) =>
-      value.clamp(kMagicianMinHashMb, kMagicianMaxHashMb);
+  static int clampHashMb(int value, {int maxHashMb = kMagicianMaxHashMb}) =>
+      value.clamp(kMagicianMinHashMb, maxHashMb);
 
   /// Starts the engine and resolves after strict `uci -> uciok -> setoption -> isready -> readyok`.
   static Future<MagicianTransport> connect({
-    String engineId = 'the-magician-v2.0.0',
+    String engineId = 'stockfish-19-sf19',
     String? binaryPath,
+    String? binaryName,
+    bool preferStockfish = true,
+    int threads = kDefaultThreads,
     int hashSizeInMb = kMagicianDefaultHashMb,
     int multiPv = kMagicianDefaultMultiPv,
     int chaos = kMagicianDefaultChaos,
   }) async {
-    final clamped = clampHashMb(hashSizeInMb);
+    final maxHash = engineId == 'stockfish-19-sf19'
+        ? kStockfishMaxHashMb
+        : kMagicianMaxHashMb;
+    final clampedThreads = clampThreads(threads);
+    final clamped = clampHashMb(hashSizeInMb, maxHashMb: maxHash);
     final clampedMultiPv = clampMultiPv(multiPv);
     final clampedChaos = clampChaos(chaos);
     final transport = MagicianTransport._(engineId, clamped);
     try {
       await _methodChannel.invokeMethod<String>('start', {
+        'threads': clampedThreads,
         'hashMb': clamped,
         'multiPv': clampedMultiPv,
         'chaos': clampedChaos,
+        'preferStockfish': preferStockfish,
         if (binaryPath != null && binaryPath.isNotEmpty) 'binaryPath': binaryPath,
+        if (binaryName != null && binaryName.isNotEmpty) 'binaryName': binaryName,
       });
       return transport;
     } catch (e) {
@@ -145,37 +162,48 @@ class MagicianTransport {
     _emitLine(event);
   }
 
+  static int _parseMultiPv(String line) {
+    final match = _multiPvRe.firstMatch(line);
+    if (match == null) return 1;
+    return int.tryParse(match.group(1)!) ?? 1;
+  }
+
   void _emitInfoThrottled(String line) {
+    final pvIndex = _parseMultiPv(line);
     if (_infoThrottleTimer == null) {
       _emitLine(line);
       _infoThrottleTimer = Timer(kInfoThrottleWindow, _onInfoThrottleDone);
     } else {
-      _pendingInfoLine = line;
+      _pendingInfoByPv[pvIndex] = line;
     }
   }
 
   void _onInfoThrottleDone() {
     _infoThrottleTimer = null;
-    final pending = _pendingInfoLine;
-    if (pending != null) {
-      _pendingInfoLine = null;
-      _emitLine(pending);
+    if (_pendingInfoByPv.isNotEmpty) {
+      final pending = _pendingInfoByPv.values.toList(growable: false);
+      _pendingInfoByPv.clear();
+      for (final line in pending) {
+        _emitLine(line);
+      }
       _infoThrottleTimer = Timer(kInfoThrottleWindow, _onInfoThrottleDone);
     }
   }
 
   void _flushPendingInfo() {
-    final pending = _pendingInfoLine;
+    final pending = _pendingInfoByPv.isNotEmpty
+        ? _pendingInfoByPv.values.toList(growable: false)
+        : const <String>[];
     _cancelInfoThrottle();
-    if (pending != null) {
-      _emitLine(pending);
+    for (final line in pending) {
+      _emitLine(line);
     }
   }
 
   void _cancelInfoThrottle() {
     _infoThrottleTimer?.cancel();
     _infoThrottleTimer = null;
-    _pendingInfoLine = null;
+    _pendingInfoByPv.clear();
   }
 
   void _emitLine(String line) {
@@ -244,10 +272,16 @@ class MagicianEngineTransport implements EngineTransport {
   Future<void>? _disposal;
 
   static Future<MagicianEngineTransport> connect(MagicianSpec spec) async {
+    final maxHash = spec.engineId == 'stockfish-19-sf19'
+        ? MagicianTransport.kStockfishMaxHashMb
+        : MagicianTransport.kMagicianMaxHashMb;
     final inner = await MagicianTransport.connect(
       engineId: spec.engineId,
       binaryPath: spec.binaryPath,
-      hashSizeInMb: MagicianTransport.clampHashMb(spec.hashMb),
+      binaryName: spec.binaryName,
+      preferStockfish: spec.engineId != 'the-magician-v2.0.1',
+      threads: MagicianTransport.clampThreads(spec.threads),
+      hashSizeInMb: MagicianTransport.clampHashMb(spec.hashMb, maxHashMb: maxHash),
       multiPv: MagicianTransport.clampMultiPv(spec.multiPv),
       chaos: MagicianTransport.clampChaos(spec.chaos),
     );
