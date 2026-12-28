@@ -71,12 +71,13 @@ jobs:
 
       - name: Verify core engine files remained untouched
         run: |
-          git -C magician diff --exit-code -- src/ tests/ main.cpp Makefile
+          git -C magician diff --exit-code -- src/ tests/ main.cpp Makefile LICENSE
 
       - name: Analyze overlay Dart files & build debug APK
         working-directory: lichess-mobile
         run: |
           flutter pub get
+          dart run build_runner build --delete-conflicting-outputs
           flutter analyze --no-fatal-infos \
             lib/src/model/engine/magician_transport.dart \
             lib/src/model/engine/magician_selection_provider.dart \
@@ -85,7 +86,6 @@ jobs:
             lib/src/model/engine/official_engine_catalog.dart \
             lib/src/view/engine/magician_engine_selector.dart \
             lib/src/view/engine/magician_mode_bar.dart
-          dart run build_runner build --delete-conflicting-outputs
           flutter build apk --debug --target-platform android-arm64
 
       - name: Verify arm64 APK integrity & generate SHA256SUMS
@@ -165,12 +165,13 @@ jobs:
 
       - name: Verify core engine files remained untouched
         run: |
-          git -C magician diff --exit-code -- src/ tests/ main.cpp Makefile
+          git -C magician diff --exit-code -- src/ tests/ main.cpp Makefile LICENSE
 
       - name: Build x86_64 debug APK
         working-directory: lichess-mobile
         run: |
           flutter pub get
+          dart run build_runner build --delete-conflicting-outputs
           flutter analyze --no-fatal-infos \
             lib/src/model/engine/magician_transport.dart \
             lib/src/model/engine/magician_selection_provider.dart \
@@ -179,7 +180,6 @@ jobs:
             lib/src/model/engine/official_engine_catalog.dart \
             lib/src/view/engine/magician_engine_selector.dart \
             lib/src/view/engine/magician_mode_bar.dart
-          dart run build_runner build --delete-conflicting-outputs
           flutter build apk --debug --target-platform android-x64
 
       - name: Verify x86_64 APK integrity & generate SHA256SUMS
